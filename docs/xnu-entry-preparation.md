@@ -29,7 +29,7 @@ native-only candidate. The inherited AES option caused the first build to
 refuse; it was disabled and its archive recipes removed, preserving the source
 crypto provider. UFS, GPU and board PMGR operations are disabled.
 
-The host-only wrapper retains `board.example = true`, uses two compiler jobs
+The host-only wrapper uses two compiler jobs
 and disallows network during compilation. No IPSW, original kernelcache kexts,
 root volume or Data image is incorporated.
 

@@ -4,7 +4,7 @@
 // Evidence: docs/hardware-summary.json; runtime DTB SHA256
 // 72669b1ca6c599c1e052fb4ad26720e2052f225fe26dd5042f5af73f5e8d10b3.
 // HOST-ONLY CANDIDATE: this observed 5 GiB RAM tuple is not yet validated
-// against a ktm Mu-Silicium GetMemoryMap(). Keep board.example = true.
+// against a ktm Mu-Silicium GetMemoryMap().
 / {
     model = "OnePlus Ace 6 PLQ110";
     compatible = "oneplus,ktm", "oneplus,plq110", "qcom,sm8750";

@@ -4,10 +4,10 @@ Device port for the OnePlus Ace 6 (ktm, PLQ110, SM8750). The port boots the
 original iPadOS 17.7.11 (21H461) userland from a temporary fastboot image and
 reaches the lock screen. Touch input is not delivered; that work is paused.
 
-`board.example = true` still prevents the packaging commands from building
-images. The images used for the results below were produced with the
-maintainer's local toolchain; a clean-checkout packaging run from this repository
-alone is the next repository-level task.
+The packaging inputs are listed in the porting record. The images used for the
+results below were produced with the maintainer's local toolchain; a
+clean-checkout packaging run from this repository alone is the next
+repository-level task.
 
 ## Current results
 

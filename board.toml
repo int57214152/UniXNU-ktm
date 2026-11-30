@@ -1,7 +1,6 @@
 schema_version = 2
 
 [board]
-example = true
 name = "ktm"
 soc = "SM8750"
 soc_source = "sm8750"

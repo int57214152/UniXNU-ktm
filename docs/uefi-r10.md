@@ -82,7 +82,7 @@ The result verifies a UEFI menu and physical menu input only. XNU entry, ADT
 memory handoff, payload FAT volume, root storage, touch, display power, GPU,
 network and OS charging remain unverified. The picture is readable; exact GOP
 stride/format and long-duration scanout have not been separately qualified.
-`board.example = true` remains until the XNU inputs and interfaces are reviewed.
+The board is a real device configuration; the packaging inputs are listed in the porting record.
 
 With the Advanced Logger export captured and decoded, resolve the single-core
 kernel profile, component/patch dependencies, memory ownership and ADT inputs

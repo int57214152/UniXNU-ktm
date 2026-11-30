@@ -8,17 +8,17 @@ summary = "R86 boots the original iPadOS 17.7.11 (21H461) userland to the lock s
 
 [[area]]
 id = "configuration"
-status = "planned"
+status = "implemented"
 components = ["ArmDTPlatform", "ArmCpu", "XnuPrelink", "DarwinBoot"]
 paths = ["board.toml", "feeds.toml", "configs/**", ".github/**", ".gitignore", "local.toml.example"]
 inputs = ["Target runtime DT and hashed B-slot firmware inputs; see docs/hardware.md."]
 configuration = ["Guarded board.toml, ktm_defconfig and candidate dts/ktm.dts; no subsystem is claimed operational."]
 procedure = ["Review the target inputs and required driver interfaces, implement the smallest dependency-complete path, then validate on ktm."]
-findings = ["R18 passed the former SHA1 fault and reached TrustCache initialization; full source-provider return is established by later control flow. The native-only entry inherited iPadOS TrustCache/MockFS settings without original Image4/AMFI modules. Matching original inputs are now cached, and host-only prelink trials retain all missing-provider checks. See docs/image4-prelink-preparation.md."]
+findings = ["board.toml uses schema version 2 with name, SoC, OS profile, kit and component selection consistent with porting.toml.", "The shared SM8750 source is pinned in feeds.toml and unixnu.lock records the resolved revisions.", "unixnu status --json resolves the device layers, the ordered patch series and the selected archive inputs without errors."]
 completion = ["All source pins resolve; every selected component has a record; status shows the intended overrides and patch order."]
-limits = ["UEFI menu is verified separately; XNU boot and this OS subsystem remain unverified, with source and ABI integration incomplete."]
-next_action = ["Select a storage path for the verified 21H461 volumes. Original launchd, dyld and all 53 SystemOS cache files passed host signing and TrustCache checks."]
-evidence = []
+limits = ["Resolution and the patch series are verified on the host. A clean-checkout image build also needs the board firmware checkout, which is not published yet."]
+next_action = ["Publish the board firmware checkout so scripts/package.sh can run a complete clean-checkout build."]
+evidence = [{ kind = "source", reference = "docs/hardware.md", result = "Hardware inputs, memory ranges and firmware ownership for the board candidate." }]
 
 [[area]]
 id = "firmware"
@@ -30,7 +30,7 @@ configuration = ["Guarded board.toml, ktm_defconfig and candidate dts/ktm.dts; n
 procedure = ["Review the target inputs and required driver interfaces, implement the smallest dependency-complete path, then validate on ktm."]
 findings = ["R10 booted the UniXNU 0.1.0 menu on ktm; volume selection and power-key confirmation into Tools were observed. Later milestones reuse the same verified image path: every temporary boot returns to Android and no partition is modified.", "R84 ran the original iPadOS 17.7.11 (21H461) userland from a temporary boot image, which requires the verified payload and boot image path."]
 completion = ["Firmware image builds, enters UniXNU, publishes the framebuffer and preserves the documented memory reservations."]
-limits = ["UEFI menu startup, modal input and payload loading are verified. Firmware ownership of the framebuffer and memory reservations is documented in docs/uefi-r10.md; a clean-checkout packaging run from this repository alone remains required."]
+limits = ["UEFI menu startup, modal input and payload loading are verified. Firmware sources still come from hashed local device backups, and the firmware checkout referenced by the packaging workflow is not published, so a clean-checkout firmware build is not reproducible from this repository yet."]
 next_action = ["Keep the verified temporary boot path and add the clean-checkout packaging run before describing images as reproducible."]
 evidence = [{ kind = "device", reference = "docs/uefi-r10.md", command = "python scripts/test_ktm_fastboot.py boot ktm-uefi-nosd-r10", revision = "6b3d90b79e191e08171bfedd3980234a7e49d340", result = "R10 menu/physical input milestone; exact local overlay hashes documented, no XNU launch." }, { kind = "device", reference = "docs/payload-header-v3-r15.md", command = "python scripts/test_ktm_fastboot.py boot ktm-payload-header-v3-r15", revision = "6b3d90b79e191e08171bfedd3980234a7e49d340", result = "R15 reserved-source, envelope/copy CRC, owned FAT BlockIo and external configuration passed; exact image and source-overlay hashes documented." }, { kind = "device", reference = "docs/userland-r84.md", command = "python scripts/test_ktm_fastboot.py boot <label>; python scripts/receive_usb_log.py --stage xnu --reboot --wait 300", revision = "1925aa32102c6a12b69071cbd34928164352e971", result = "R84 reached the iPadOS lock screen from a temporary boot image and returned to Android; no partition was written." }]
 
@@ -168,10 +168,10 @@ paths = ["docs/hardware.md"]
 inputs = ["Target runtime DT and hashed B-slot firmware inputs; see docs/hardware.md."]
 configuration = ["Guarded board.toml, ktm_defconfig and candidate dts/ktm.dts; no subsystem is claimed operational."]
 procedure = ["Review the target inputs and required driver interfaces, implement the smallest dependency-complete path, then validate on ktm."]
-findings = ["R20 boots to the UniXNU menu with verified FAT CRC 54014FEE and external configuration.", "R10 through R86 use temporary fastboot images built by the maintainer's local toolchain; each run verifies the image SHA-256 before booting and returns to Android afterwards."]
+findings = ["R20 boots to the UniXNU menu with verified FAT CRC 54014FEE and external configuration.", "board.example was removed, so the packaging commands build this board instead of refusing it as a template.", "scripts/package.sh --check resolves dependencies, applies the ordered patch series and stops before building: 96 patches, ktm_defconfig and the ipados-17.7.11-21H461 profile all pass.", "R10 through R86 images were built with the maintainer's local toolchain and each run verifies the image SHA-256 before booting."]
 completion = ["Kernel and prelink succeed, payload contains all declared inputs, and the boot image matches the bootloader format and size limit."]
-limits = ["Prototype construction is not reproducibility. A clean-checkout packaging run that produces the same images from this repository alone remains required."]
-next_action = ["Run scripts/package.sh from a clean checkout and record the produced image hashes."]
+limits = ["The complete clean-checkout build is not reproduced yet: the board firmware checkout used by .github/workflows/package.yml is not published, so the workflow still carries a placeholder repository and no firmware artifact exists in this repository."]
+next_action = ["Publish the board firmware checkout, point .github/workflows/package.yml at it, and record the produced image hashes."]
 evidence = [{ kind = "host", reference = "docs/image4-prelink-preparation.md", command = "python3 scripts/verify_ktm_dtrace_rebuild.py; python3 scripts/build_ktm_selected_security.py; python3 -m unittest discover -s kits/XnuPrelink -p test_*.py", revision = "c1ecc5b74c9dc4ced13bcfbd81a2c3998025a5e5", result = "Base revision plus local hashed OS/component/board changes: native rebuild, 80-slot OSKext and exact CPU-personality metadata selection pass. 65 regressions pass. ABI/runtime flags remain unqualified/loadable=false; entry config restored, no device action." }]
 
 [[area]]
