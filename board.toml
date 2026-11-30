@@ -6,7 +6,7 @@ name = "ktm"
 soc = "SM8750"
 soc_source = "sm8750"
 os_profile = "ipados-17.7.11-21H461"
-description = "OnePlus Ace 6 PLQ110: UEFI menu verified, guarded XNU bring-up draft"
+description = "OnePlus Ace 6 (PLQ110, ktm)"
 kit = "ktm"
 
 [components]
