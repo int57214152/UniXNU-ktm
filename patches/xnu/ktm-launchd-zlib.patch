@@ -1,0 +1,21 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8227,6 +8227,18 @@
+ 	user_addr_t init_envp = USER_ADDR_NULL;
++#if defined(XNU_KTM_SYSTEMOS_MOUNT) && XNU_KTM_SYSTEMOS_MOUNT
++	int ktm_zlib_requested = 0;
++	if (PE_parse_boot_argn("ktm-load-fs-zlib", &ktm_zlib_requested, sizeof(ktm_zlib_requested)) &&
++	    ktm_zlib_requested) {
++		extern kern_return_t OSKextLoadKextWithIdentifier(const char *);
++		kern_return_t status = OSKextLoadKextWithIdentifier(
++		    "com.apple.AppleFSCompression.AppleFSCompressionTypeZlib");
++		if (status != KERN_SUCCESS) {
++			panic("KTM launchd: APFS zlib load failed: 0x%x", status);
++		}
++	}
++#endif
+ #if defined(XNU_KTM_SYSTEMOS_MOUNT) && XNU_KTM_SYSTEMOS_MOUNT
+ 	int ktm_systemos_error = ktm_mount_systemos(p, scratch_addr);
+ 	if (ktm_systemos_error) {
+ 		panic("KTM SystemOS mount failed: %d", ktm_systemos_error);
+ 	}

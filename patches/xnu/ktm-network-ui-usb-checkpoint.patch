@@ -1,0 +1,34 @@
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -1313,6 +1313,8 @@
+ 	ktm_ui_sample_thread(pid, 0, 0, line, capacity, first_tail, thread_index);
+ }
+ 
++void (*ktm_ui_usb_export)(const char *);
++
+ static void
+ ktm_ui_checkpoint(thread_call_param_t unused0 __unused, thread_call_param_t unused1 __unused)
+ {
+@@ -1370,9 +1372,21 @@
+ 			ktm_network_stack_lifecycle(&load, &loadphase, &events, &busy);
+ 			ktm_lockdown_network_wait_report(wait, sizeof(wait));
+ 			ktm_ui_user_stack(tracked[1].pid, deep, sizeof(deep), 7, 0);
+-			panic("KTM NETUI load=%x loadphase=%u net=%x busy=%u ld=%d SB=%d BB=%d Setup=%d retired=%u\n%s\nSB %s",
++			char checkpoint[640];
++			const int length = snprintf(checkpoint, sizeof(checkpoint),
++			    "KTM NETUI load=%x loadphase=%u net=%x busy=%u ld=%d SB=%d BB=%d Setup=%d retired=%u\n%s\nSB %s",
+ 			    load, loadphase, events, busy, tracked[7].pid, tracked[1].pid,
+ 			    tracked[2].pid, tracked[3].pid, native_legacy_retired_frames, wait, deep);
++			unsigned usb = 0;
++			if (PE_parse_boot_argn("ktm-netui-usb", &usb, sizeof(usb)) && usb &&
++			    length > 0 && (size_t)length < sizeof(checkpoint)) {
++				void (*export_snapshot)(const char *) = __atomic_load_n(&ktm_ui_usb_export, __ATOMIC_ACQUIRE);
++				if (export_snapshot) {
++					export_snapshot(checkpoint);
++				}
++				panic("%s\nUSB: exporter unavailable", checkpoint);
++			}
++			panic("%s", checkpoint);
+ 		}
+ 		char lock[88];
+ 		char journal[120];

@@ -1,0 +1,199 @@
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1494,33 +1494,86 @@
+ #if defined(__arm64__)
+ static LCK_GRP_DECLARE(ktm_chronod_exit_group, "chronod exit checkpoint");
+ static LCK_SPIN_DECLARE(ktm_chronod_exit_lock, &ktm_chronod_exit_group);
+-static bool ktm_chronod_exit_enabled;
+-static struct ktm_chronod_exit_snapshot {
++static unsigned ktm_ui_exit_capture_mode;
++static struct ktm_ui_exit_snapshot {
+ 	unsigned count;
+ 	pid_t pid;
+ 	int status;
+ 	unsigned reason_namespace;
+ 	uint64_t reason_code;
+-} ktm_chronod_last_exit;
+-
+-void ktm_chronod_exit_enable(void);
++} ktm_chronod_last_exit, ktm_liveactivitiesd_last_exit;
++
++static unsigned ktm_liveactivitiesd_breakpoint_state;
++static struct {
++	int pid;
++	uint64_t pc;
++	uint64_t lr;
++	uint32_t esr;
++	uint32_t slide;
++} ktm_liveactivitiesd_first_breakpoint;
++
++void ktm_chronod_exit_enable(unsigned);
+ void ktm_chronod_exit_report(char *, size_t);
++void ktm_liveactivitiesd_exit_report(char *, size_t);
++void ktm_liveactivitiesd_breakpoint_note(int, uint64_t, uint64_t, uint32_t, uint32_t);
++void ktm_liveactivitiesd_breakpoint_report(char *, size_t);
+ 
+ void
+-ktm_chronod_exit_enable(void)
+-{
+-	os_atomic_store(&ktm_chronod_exit_enabled, true, relaxed);
+-}
+-
+-void
+-ktm_chronod_exit_report(char *line, size_t capacity)
++ktm_chronod_exit_enable(unsigned mode)
++{
++	os_atomic_store(&ktm_ui_exit_capture_mode, mode, relaxed);
++}
++
++static void
++ktm_ui_exit_report(const struct ktm_ui_exit_snapshot *snapshot, char *line, size_t capacity)
+ {
+ 	lck_spin_lock(&ktm_chronod_exit_lock);
+-	const struct ktm_chronod_exit_snapshot last = ktm_chronod_last_exit;
++	const struct ktm_ui_exit_snapshot last = *snapshot;
+ 	lck_spin_unlock(&ktm_chronod_exit_lock);
+ 	(void)snprintf(line, capacity, "exits=%u last=%d status=%x reason=%u/%llx",
+ 	    last.count, last.pid, last.status, last.reason_namespace,
+ 	    (unsigned long long)last.reason_code);
++}
++
++void
++ktm_chronod_exit_report(char *line, size_t capacity)
++{
++	ktm_ui_exit_report(&ktm_chronod_last_exit, line, capacity);
++}
++
++void
++ktm_liveactivitiesd_exit_report(char *line, size_t capacity)
++{
++	ktm_ui_exit_report(&ktm_liveactivitiesd_last_exit, line, capacity);
++}
++
++void
++ktm_liveactivitiesd_breakpoint_note(int pid, uint64_t pc, uint64_t lr, uint32_t esr, uint32_t slide)
++{
++	if (os_atomic_load(&ktm_ui_exit_capture_mode, relaxed) < 4 ||
++	    !os_atomic_cmpxchg(&ktm_liveactivitiesd_breakpoint_state, 0, 1, relaxed)) {
++		return;
++	}
++	ktm_liveactivitiesd_first_breakpoint.pid = pid;
++	ktm_liveactivitiesd_first_breakpoint.pc = pc;
++	ktm_liveactivitiesd_first_breakpoint.lr = lr;
++	ktm_liveactivitiesd_first_breakpoint.esr = esr;
++	ktm_liveactivitiesd_first_breakpoint.slide = slide;
++	os_atomic_store(&ktm_liveactivitiesd_breakpoint_state, 2, release);
++}
++
++void
++ktm_liveactivitiesd_breakpoint_report(char *line, size_t capacity)
++{
++	if (os_atomic_load(&ktm_liveactivitiesd_breakpoint_state, acquire) != 2) {
++		(void)snprintf(line, capacity, "BRK none");
++		return;
++	}
++	(void)snprintf(line, capacity, "BRK pid=%d pc=%llx lr=%llx esr=%x slide=%x",
++	    ktm_liveactivitiesd_first_breakpoint.pid,
++	    (unsigned long long)ktm_liveactivitiesd_first_breakpoint.pc,
++	    (unsigned long long)ktm_liveactivitiesd_first_breakpoint.lr,
++	    ktm_liveactivitiesd_first_breakpoint.esr, ktm_liveactivitiesd_first_breakpoint.slide);
+ }
+ #endif
+ 
+@@ -1644,10 +1697,17 @@
+ 	p->p_lflag |= jetsam_flags;
+ 
+ #if defined(__arm64__)
+-	if (os_atomic_load(&ktm_chronod_exit_enabled, relaxed) && strcmp(p->p_comm, "chronod") == 0) {
++	const unsigned ktm_capture_mode = os_atomic_load(&ktm_ui_exit_capture_mode, relaxed);
++	struct ktm_ui_exit_snapshot *ktm_exit_snapshot = NULL;
++	if (ktm_capture_mode >= 2 && strcmp(p->p_comm, "chronod") == 0) {
++		ktm_exit_snapshot = &ktm_chronod_last_exit;
++	} else if (ktm_capture_mode >= 4 && strcmp(p->p_comm, "liveactivitiesd") == 0) {
++		ktm_exit_snapshot = &ktm_liveactivitiesd_last_exit;
++	}
++	if (ktm_exit_snapshot) {
+ 		lck_spin_lock(&ktm_chronod_exit_lock);
+-		ktm_chronod_last_exit = (struct ktm_chronod_exit_snapshot){
+-			.count = ktm_chronod_last_exit.count + 1, .pid = proc_getpid(p), .status = rv,
++		*ktm_exit_snapshot = (struct ktm_ui_exit_snapshot){
++			.count = ktm_exit_snapshot->count + 1, .pid = proc_getpid(p), .status = rv,
+ 			.reason_namespace = exit_reason ? exit_reason->osr_namespace : 0,
+ 			.reason_code = exit_reason ? exit_reason->osr_code : 0,
+ 		};
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -1240,6 +1240,12 @@
+ 	    (capture == 1 || capture == 2)) {
+ 		char name[32] = {};
+ 		proc_selfname(name, sizeof(name));
++		if (__builtin_strcmp(name, "liveactivitiesd") == 0) {
++			extern int proc_selfpid(void);
++			extern void ktm_liveactivitiesd_breakpoint_note(int, uint64_t, uint64_t, uint32_t, uint32_t);
++			ktm_liveactivitiesd_breakpoint_note(proc_selfpid(), get_saved_state_pc(state),
++			    get_saved_state_lr(state), esr, current_task()->task_shared_region_slide);
++		}
+ 		if (__builtin_strcmp(name, "SpringBoard") == 0) {
+ #if defined(XNU_NATIVE_LEGACY_DISPLAY) && XNU_NATIVE_LEGACY_DISPLAY
+ 			extern volatile int native_mobile_graphics_load_status;
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -1340,6 +1340,7 @@
+ 		{ "runningboardd", 0 },
+ 		{ "lockdownd", 0 },
+ 		{ "chronod", 0 },
++		{ "liveactivitiesd", 0 },
+ 	};
+ 
+ 	proc_list_lock();
+@@ -1375,7 +1376,7 @@
+ 			ktm_ui_user_stack(tracked[1].pid, deep, sizeof(deep), 7, 0);
+ 			unsigned usb = 0;
+ 			PE_parse_boot_argn("ktm-netui-usb", &usb, sizeof(usb));
+-			char checkpoint[1856];
++			char checkpoint[2048];
+ 			int length = snprintf(checkpoint, sizeof(checkpoint),
+ 			    "KTM NETUI load=%x loadphase=%u net=%x busy=%u ld=%d SB=%d BB=%d Setup=%d retired=%u\n%s\nSB %s",
+ 			    load, loadphase, events, busy, tracked[7].pid, tracked[1].pid,
+@@ -1388,7 +1389,7 @@
+ 				const pid_t chronod = tracked[8].pid;
+ 				const pid_t sampled = chronod ? chronod : tracked[0].pid;
+ 				ktm_chronod_exit_report(lifecycle, sizeof(lifecycle));
+-				ktm_ui_user_stack(sampled, main, sizeof(main), usb == 3 ? 1 : 0, 0);
++				ktm_ui_user_stack(sampled, main, sizeof(main), usb >= 3 ? 1 : 0, 0);
+ 				ktm_ui_user_stack(sampled, worker, sizeof(worker), 0, 1);
+ 				const int added = snprintf(checkpoint + length, sizeof(checkpoint) - (size_t)length,
+ 				    "\nCD pid=%d lsd=%d rb=%d %s\nC0 %d %s\nC1 %d %s",
+@@ -1396,7 +1397,20 @@
+ 				if (added > 0) {
+ 					length += added;
+ 				}
+-				if (usb == 3) {
++				if (usb == 4 && length > 0 && (size_t)length < sizeof(checkpoint)) {
++					extern void ktm_liveactivitiesd_exit_report(char *, size_t);
++					extern void ktm_liveactivitiesd_breakpoint_report(char *, size_t);
++					char breakpoint[96];
++					ktm_liveactivitiesd_exit_report(lifecycle, sizeof(lifecycle));
++					ktm_liveactivitiesd_breakpoint_report(breakpoint, sizeof(breakpoint));
++					ktm_ui_user_stack(tracked[9].pid, worker, sizeof(worker), 0, 0);
++					const int extra = snprintf(checkpoint + length, sizeof(checkpoint) - (size_t)length,
++					    "\nLA pid=%d %s\nLB %s\nL0 %s", tracked[9].pid, lifecycle, breakpoint, worker);
++					if (extra > 0) {
++						length += extra;
++					}
++				}
++				if (usb >= 3) {
+ 					for (unsigned thread_index = 2; thread_index < 5; thread_index++) {
+ 						if (length <= 0 || (size_t)length >= sizeof(checkpoint)) {
+ 							break;
+@@ -1586,8 +1600,8 @@
+ 	}
+ 	unsigned usb = 0;
+ 	if (PE_parse_boot_argn("ktm-netui-usb", &usb, sizeof(usb)) && usb >= 2) {
+-		extern void ktm_chronod_exit_enable(void);
+-		ktm_chronod_exit_enable();
++		extern void ktm_chronod_exit_enable(unsigned);
++		ktm_chronod_exit_enable(usb);
+ 	}
+ 	thread_call_t call = thread_call_allocate(ktm_ui_checkpoint, NULL);
+ 	if (call == NULL) {

@@ -1,0 +1,19 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8280,6 +8280,16 @@
+ 	int ktm_systemos_error = ktm_mount_systemos(p, scratch_addr);
+ 	if (ktm_systemos_error) {
+ 		panic("KTM SystemOS mount failed: %d", ktm_systemos_error);
+ 	}
++	int ktm_sandbox_requested = 0;
++	if (PE_parse_boot_argn("ktm-load-sandbox", &ktm_sandbox_requested,
++	    sizeof(ktm_sandbox_requested)) && ktm_sandbox_requested) {
++		extern kern_return_t OSKextLoadKextWithIdentifier(const char *);
++		kern_return_t status = OSKextLoadKextWithIdentifier("com.apple.security.sandbox");
++		if (status != KERN_SUCCESS) {
++			panic("KTM launchd: Sandbox load failed: 0x%x", status);
++		}
++		printf("KTM launchd: original Sandbox loaded\n");
++	}
+ #if defined(XNU_KTM_PID1_CHECKPOINT) && XNU_KTM_PID1_CHECKPOINT
+ 	__atomic_store_n(&ktm_systemos_mounted, 1, __ATOMIC_RELEASE);

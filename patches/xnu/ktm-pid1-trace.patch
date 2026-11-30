@@ -1,0 +1,113 @@
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -79,6 +79,87 @@
+ extern int mach_trap_count;
+ #endif
+ 
++#if defined(XNU_KTM_PID1_CHECKPOINT) && XNU_KTM_PID1_CHECKPOINT
++/* Match the enter and return lines even if launchd uses multiple threads. */
++static unsigned
++ktm_trace_pid1_enter(unsigned code, const uint64_t *args)
++{
++	static unsigned count;
++	const unsigned trace_limit = 64;
++	int path_index = -1;
++
++	if (__atomic_load_n(&count, __ATOMIC_RELAXED) >= trace_limit) {
++		return 0;
++	}
++
++	switch (code) {
++	case SYS_open:
++	case SYS_open_nocancel:
++	case SYS_open_dprotected_np:
++	case SYS_readlink:
++	case SYS_stat64:
++	case SYS_lstat64:
++	case SYS_statfs64:
++	case SYS_getattrlist:
++	case SYS_mkdir:
++	case SYS___mac_syscall:
++		path_index = 0;
++		break;
++	case SYS_openat:
++	case SYS_openat_nocancel:
++	case SYS_openat_dprotected_np:
++	case SYS_fstatat64:
++	case SYS_getattrlistat:
++	case SYS_mkdirat:
++	case SYS_mount:
++	case SYS_posix_spawn:
++		path_index = 1;
++		break;
++	case SYS_shared_region_map_and_slide_2_np:
++	case SYS_map_with_linking_np:
++	case SYS_bsdthread_register:
++	case SYS_kevent_qos:
++	case SYS_kevent_id:
++	case SYS_ulock_wait:
++	case SYS_ulock_wait2:
++		break;
++	default:
++		return 0;
++	}
++
++	int enabled = 0;
++	if (!PE_parse_boot_argn("ktm-pid1-trace", &enabled, sizeof(enabled)) || !enabled) {
++		return 0;
++	}
++
++	char path[128];
++	const char *name = NULL;
++	if (path_index >= 0) {
++		vm_size_t copied;
++		name = copyinstr(args[path_index], path, sizeof(path), &copied) == 0 ?
++		    path : "<unavailable>";
++		/* Leave room for Ignition after dyld probes the numbered subcaches. */
++		const char *slash = strrchr(name, '/');
++		const char *leaf = slash ? slash + 1 : name;
++		const char *suffix = strncmp(leaf, "dyld_shared_cache_", sizeof("dyld_shared_cache_") - 1) == 0 ?
++		    strchr(leaf, '.') : NULL;
++		if (suffix && suffix[1] >= '0' && suffix[1] <= '9') {
++			return 0;
++		}
++	}
++	unsigned sequence = __atomic_add_fetch(&count, 1, __ATOMIC_RELAXED);
++	if (sequence > trace_limit) {
++		return 0;
++	}
++	if (name) {
++		printf("KTM PID1 #%u enter %u %s\n", sequence, code, name);
++	} else {
++		printf("KTM PID1 #%u enter %u\n", sequence, code);
++	}
++	return sequence;
++}
++#endif
++
+ /*
+  * Function:	unix_syscall
+  *
+@@ -196,9 +277,22 @@
+ 	}
+ #endif /* CONFIG_DEBUG_SYSCALL_REJECTION */
+ 
++#if defined(XNU_KTM_PID1_CHECKPOINT) && XNU_KTM_PID1_CHECKPOINT
++	unsigned ktm_trace_sequence = 0;
++	if (pid == 1 && syscode == code && callp != &sysent[SYS_invalid] && is_saved_state64(state) &&
++	    strcmp(proc->p_comm, "launchd") == 0) {
++		ktm_trace_sequence = ktm_trace_pid1_enter(code, uthread->uu_arg);
++	}
++#endif
++
+ 	AUDIT_SYSCALL_ENTER(code, proc, uthread);
+ 	error = (*(callp->sy_call))(proc, &uthread->uu_arg[0], &(uthread->uu_rval[0]));
+ 	AUDIT_SYSCALL_EXIT(code, proc, uthread, error);
++#if defined(XNU_KTM_PID1_CHECKPOINT) && XNU_KTM_PID1_CHECKPOINT
++	if (ktm_trace_sequence) {
++		printf("KTM PID1 #%u return %u status=%d\n", ktm_trace_sequence, code, error);
++	}
++#endif
+ 
+ #if CONFIG_MACF
+ skip_syscall:

@@ -1,0 +1,13 @@
+# Native-only CPU0 bring-up. This does not select a root volume or OS userland.
+CONFIG_XNU_BUILD_ARCHIVES=y
+CONFIG_XNU_SOURCE_CORECRYPTO14=y
+CONFIG_XNU_SOURCE_PTHREAD=y
+CONFIG_XNU_ARM_DT_PLATFORM=y
+CONFIG_XNU_ARMCPU=y
+CONFIG_XNU_NATIVE_ARCH_TIMER=y
+CONFIG_XNU_NATIVE_PAN=y
+# No original kernelcache crypto provider is loaded by the native-only candidate.
+CONFIG_XNU_CRYPTO_BOOTSTRAP="source"
+# CONFIG_XNU_NATIVE_AES is not set
+# CONFIG_XNU_NATIVE_UFS is not set
+# CONFIG_XNU_NATIVE_ADRENO is not set

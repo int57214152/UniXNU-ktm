@@ -1,0 +1,119 @@
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -80,9 +80,45 @@
+ #endif
+ 
+ #if defined(XNU_KTM_PID1_CHECKPOINT) && XNU_KTM_PID1_CHECKPOINT
++static unsigned ktm_pid1_console_opened;
++
++unsigned ktm_trace_pid1_svc_enter(arm_saved_state_t *, thread_t, int);
++
++unsigned
++ktm_trace_pid1_svc_enter(arm_saved_state_t *state, thread_t thread, int trap)
++{
++	static unsigned count;
++	const unsigned limit = 64;
++
++	if (!__atomic_load_n(&ktm_pid1_console_opened, __ATOMIC_ACQUIRE) ||
++	    __atomic_load_n(&count, __ATOMIC_RELAXED) >= limit ||
++	    trap == SYS_write || trap == SYS_write_nocancel ||
++	    trap == SYS_writev || trap == SYS_writev_nocancel) {
++		return 0;
++	}
++
++	proc_t p = get_bsdthreadtask_info(thread);
++	if (p == PROC_NULL || proc_pid(p) != 1 || strcmp(p->p_comm, "launchd") != 0) {
++		return 0;
++	}
++
++	int enabled = 0;
++	if (!PE_parse_boot_argn("ktm-pid1-svc-trace", &enabled, sizeof(enabled)) || !enabled) {
++		return 0;
++	}
++
++	unsigned sequence = __atomic_add_fetch(&count, 1, __ATOMIC_RELAXED);
++	if (sequence > limit) {
++		return 0;
++	}
++	printf("KTM SVC #%u enter trap=%d pc=0x%llx\n", sequence, trap,
++	    (unsigned long long)get_saved_state_pc(state));
++	return sequence;
++}
++
+ /* Match the enter and return lines even if launchd uses multiple threads. */
+ static unsigned
+-ktm_trace_pid1_enter(unsigned code, const uint64_t *args)
++ktm_trace_pid1_enter(unsigned code, const uint64_t *args, bool *console_path)
+ {
+ 	static unsigned count;
+ 	const unsigned trace_limit = 64;
+@@ -151,6 +187,7 @@
+ 		return 0;
+ 	}
+ 	if (name) {
++		*console_path = code == SYS_open && strcmp(name, "/dev/console") == 0;
+ 		printf("KTM PID1 #%u enter %u %s\n", sequence, code, name);
+ 	} else {
+ 		printf("KTM PID1 #%u enter %u\n", sequence, code);
+@@ -278,9 +315,10 @@
+ 
+ #if defined(XNU_KTM_PID1_CHECKPOINT) && XNU_KTM_PID1_CHECKPOINT
+ 	unsigned ktm_trace_sequence = 0;
++	bool ktm_console_path = false;
+ 	if (pid == 1 && syscode == code && callp != &sysent[SYS_invalid] && is_saved_state64(state) &&
+ 	    strcmp(proc->p_comm, "launchd") == 0) {
+-		ktm_trace_sequence = ktm_trace_pid1_enter(code, uthread->uu_arg);
++		ktm_trace_sequence = ktm_trace_pid1_enter(code, uthread->uu_arg, &ktm_console_path);
+ 	}
+ #endif
+ 
+@@ -290,6 +328,9 @@
+ #if defined(XNU_KTM_PID1_CHECKPOINT) && XNU_KTM_PID1_CHECKPOINT
+ 	if (ktm_trace_sequence) {
+ 		printf("KTM PID1 #%u return %u status=%d\n", ktm_trace_sequence, code, error);
++		if (ktm_console_path && error == 0) {
++			__atomic_store_n(&ktm_pid1_console_opened, 1, __ATOMIC_RELEASE);
++		}
+ 	}
+ #endif
+ 
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -1885,6 +1885,9 @@
+ }
+ 
+ extern void syscall_trace(struct arm_saved_state * regs);
++#if defined(XNU_KTM_PID1_CHECKPOINT) && XNU_KTM_PID1_CHECKPOINT
++extern unsigned ktm_trace_pid1_svc_enter(arm_saved_state_t *, thread_t, int);
++#endif
+ 
+ static void
+ handle_svc(arm_saved_state_t *state)
+@@ -1898,6 +1901,13 @@
+ #define TRACE_SYSCALL 1
+ #if TRACE_SYSCALL
+ 	syscall_trace(state);
++#endif
++
++#if defined(XNU_KTM_PID1_CHECKPOINT) && XNU_KTM_PID1_CHECKPOINT
++	unsigned ktm_svc_sequence = 0;
++	if (trap_no != MACH_ARM_TRAP_ABSTIME && trap_no != MACH_ARM_TRAP_CONTTIME) {
++		ktm_svc_sequence = ktm_trace_pid1_svc_enter(state, thread, trap_no);
++	}
+ #endif
+ 
+ 	thread->iotier_override = THROTTLE_LEVEL_NONE; /* Reset IO tier override before handling SVC from userspace */
+@@ -1931,6 +1941,13 @@
+ 
+ 		unix_syscall(state, thread, p);
+ 	}
++#if defined(XNU_KTM_PID1_CHECKPOINT) && XNU_KTM_PID1_CHECKPOINT
++	if (ktm_svc_sequence) {
++		printf("KTM SVC #%u return trap=%d x0=0x%llx carry=%u\n", ktm_svc_sequence, trap_no,
++		    (unsigned long long)saved_state64(state)->x[0],
++		    (unsigned)((get_saved_state_cpsr(state) & PSR64_CF) != 0));
++	}
++#endif
+ }
+ 
+ static void

@@ -1,0 +1,94 @@
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -1263,7 +1263,7 @@
+ 
+ #if defined(XNU_NATIVE_LEGACY_DISPLAY) && XNU_NATIVE_LEGACY_DISPLAY
+ static void
+-ktm_ui_user_stack(pid_t pid, char *line, size_t capacity, unsigned first_tail)
++ktm_ui_user_stack(pid_t pid, char *line, size_t capacity, unsigned first_tail, unsigned thread_index)
+ {
+ 	uint32_t slide = UINT32_MAX;
+ 	unsigned thread_count = 0;
+@@ -1276,8 +1276,8 @@
+ 	if (process != PROC_NULL) {
+ 		task_t task = proc_task(process);
+ 		if (task != TASK_NULL) {
+-			extern thread_t ktm_retain_ui_thread(task_t, uint32_t *, unsigned *);
+-			thread_t thread = ktm_retain_ui_thread(task, &slide, &thread_count);
++			extern thread_t ktm_retain_ui_thread(task_t, unsigned, uint32_t *, unsigned *);
++			thread_t thread = ktm_retain_ui_thread(task, thread_index, &slide, &thread_count);
+ 			if (thread != THREAD_NULL) {
+ 				struct backtrace_control control = BTCTL_INIT;
+ 				control.btc_user_thread = thread;
+@@ -1325,6 +1325,9 @@
+ 		{ "SpringBoard", 0 },
+ 		{ "backboardd", 0 },
+ 		{ "Setup", 0 },
++		{ "profiled", 0 },
++		{ "lsd", 0 },
++		{ "runningboardd", 0 },
+ 	};
+ 
+ 	proc_list_lock();
+@@ -1346,16 +1349,25 @@
+ 	char backboard[148] = {};
+ 	unsigned sample = 0;
+ 	PE_parse_boot_argn("ktm-ui-backtrace", &sample, sizeof(sample));
++	if (sample == 3) {
++		char main_stack[164] = {};
++		char worker_stack[164] = {};
++		ktm_ui_user_stack(tracked[4].pid, main_stack, sizeof(main_stack), 0, 0);
++		ktm_ui_user_stack(tracked[4].pid, worker_stack, sizeof(worker_stack), 0, 1);
++		panic("KTM PROFILED pid=%d SB=%d lsd=%d RB=%d Setup=%d retired=%u\nT0 %s\nT1 %s",
++		    tracked[4].pid, tracked[1].pid, tracked[5].pid, tracked[6].pid,
++		    tracked[3].pid, native_legacy_retired_frames, main_stack, worker_stack);
++	}
+ 	if (sample == 2) {
+ 		char deep[320] = {};
+-		ktm_ui_user_stack(tracked[1].pid, deep, sizeof(deep), 7);
++		ktm_ui_user_stack(tracked[1].pid, deep, sizeof(deep), 7, 0);
+ 		panic("KTM UI deep SB=%d BB=%d Setup=%d scale=%u retired=%u\nSB %s",
+ 		    tracked[1].pid, tracked[2].pid, tracked[3].pid, native_legacy_chosen_scale,
+ 		    native_legacy_retired_frames, deep);
+ 	}
+ 	if (sample == 1) {
+-		ktm_ui_user_stack(tracked[1].pid, springboard, sizeof(springboard), 0);
+-		ktm_ui_user_stack(tracked[2].pid, backboard, sizeof(backboard), 0);
++		ktm_ui_user_stack(tracked[1].pid, springboard, sizeof(springboard), 0, 0);
++		ktm_ui_user_stack(tracked[2].pid, backboard, sizeof(backboard), 0, 0);
+ 		panic("KTM UI stacks SB=%d BB=%d Setup=%d scale=%u retired=%u\nSB %s\nBB %s",
+ 		    tracked[1].pid, tracked[2].pid, tracked[3].pid, native_legacy_chosen_scale,
+ 		    native_legacy_retired_frames, springboard, backboard);
+--- a/osfmk/kern/task.c
++++ b/osfmk/kern/task.c
+@@ -618,18 +618,25 @@
+ }
+ 
+ #if defined(__arm64__)
+-thread_t ktm_retain_ui_thread(task_t, uint32_t *, unsigned *);
++thread_t ktm_retain_ui_thread(task_t, unsigned, uint32_t *, unsigned *);
+ 
+ thread_t
+-ktm_retain_ui_thread(task_t task, uint32_t *slide, unsigned *thread_count)
++ktm_retain_ui_thread(task_t task, unsigned thread_index, uint32_t *slide, unsigned *thread_count)
+ {
+ 	thread_t thread = THREAD_NULL;
+ 	task_lock(task);
+ 	*slide = task->task_shared_region_slide;
+ 	*thread_count = task->thread_count;
+-	if (task->active && !queue_empty(&task->threads)) {
+-		thread = (thread_t)queue_first(&task->threads);
+-		thread_reference(thread);
++	if (task->active && thread_index < *thread_count) {
++		thread_t candidate;
++		unsigned index = 0;
++		queue_iterate(&task->threads, candidate, thread_t, task_threads) {
++			if (index++ == thread_index) {
++				thread = candidate;
++				thread_reference(thread);
++				break;
++			}
++		}
+ 	}
+ 	task_unlock(task);
+ 	return thread;

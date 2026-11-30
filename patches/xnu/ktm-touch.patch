@@ -1,0 +1,31 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8331,6 +8331,11 @@
+ 	} else {
+ 		printf("KTM setup: Setup Assistant skipped, display sleep disabled\n");
+ 	}
++	extern int ktm_publish_touch(void);
++	int touch_error = ktm_publish_touch();
++	if (touch_error) {
++		printf("KTM touch: probe publish failed: %d\n", touch_error);
++	}
+ #endif
+ #if defined(XNU_BOOT_PROGRESS) && XNU_BOOT_PROGRESS
+ 	extern int sheng_boot_watchdog_policy(void *, uint64_t);
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -1391,6 +1391,14 @@
+ 				    sizeof(checkpoint) - (size_t)length, "\nAK %s", keystore_calls);
+ 				if (keystore_added > 0) {
+ 					length += keystore_added;
++				}
++				extern void ktm_touch_report(char *, size_t);
++				char touch_state[3392];
++				ktm_touch_report(touch_state, sizeof(touch_state));
++				const int touch_added = snprintf(checkpoint + length,
++				    sizeof(checkpoint) - (size_t)length, "\nTOUCH %s", touch_state);
++				if (touch_added > 0) {
++					length += touch_added;
+ 				}
+ 			}
+ 			if (usb >= 2 && length > 0 && (size_t)length < sizeof(checkpoint)) {

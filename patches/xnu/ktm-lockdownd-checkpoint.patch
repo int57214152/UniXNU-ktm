@@ -1,0 +1,30 @@
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -1328,6 +1328,7 @@
+ 		{ "profiled", 0 },
+ 		{ "lsd", 0 },
+ 		{ "runningboardd", 0 },
++		{ "lockdownd", 0 },
+ 	};
+ 
+ 	proc_list_lock();
+@@ -1349,6 +1350,19 @@
+ 	char backboard[148] = {};
+ 	unsigned sample = 0;
+ 	PE_parse_boot_argn("ktm-ui-backtrace", &sample, sizeof(sample));
++	if (sample == 4) {
++		char server_main[148] = {};
++		char server_worker[148] = {};
++		char client_worker[148] = {};
++		const pid_t server_pid = tracked[7].pid;
++		const pid_t client_pid = tracked[4].pid;
++		ktm_ui_user_stack(server_pid, server_main, sizeof(server_main), 0, 0);
++		ktm_ui_user_stack(server_pid, server_worker, sizeof(server_worker), 0, 1);
++		ktm_ui_user_stack(client_pid, client_worker, sizeof(client_worker), 0, 1);
++		panic("KTM LOCKDOWN ld=%d pd=%d SB=%d retired=%u\nL0 %s\nL1 %s\nP1 %s",
++		    server_pid, client_pid, tracked[1].pid, native_legacy_retired_frames,
++		    server_main, server_worker, client_worker);
++	}
+ 	if (sample == 3) {
+ 		char main_stack[164] = {};
+ 		char worker_stack[164] = {};

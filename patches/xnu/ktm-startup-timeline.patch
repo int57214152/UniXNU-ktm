@@ -1,0 +1,141 @@
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1503,6 +1503,14 @@
+ 	uint64_t reason_code;
+ } ktm_chronod_last_exit, ktm_liveactivitiesd_last_exit, ktm_keybagd_last_exit;
+ 
++/* Early process events share the exit snapshot lock and use the same clock. */
++static struct ktm_keybagd_event {
++	uint64_t ticks;
++	pid_t pid;
++	char kind;
++} ktm_keybagd_events[4];
++static unsigned ktm_keybagd_event_count;
++
+ static unsigned ktm_liveactivitiesd_breakpoint_state;
+ static struct {
+ 	int pid;
+@@ -1510,12 +1518,15 @@
+ 	uint64_t lr;
+ 	uint32_t esr;
+ 	uint32_t slide;
++	uint64_t ticks;
+ } ktm_liveactivitiesd_first_breakpoint;
+ 
+ void ktm_chronod_exit_enable(unsigned);
+ void ktm_chronod_exit_report(char *, size_t);
+ void ktm_liveactivitiesd_exit_report(char *, size_t);
+ void ktm_keybagd_exit_report(char *, size_t);
++void ktm_keybagd_spawn_note(proc_t);
++void ktm_keybagd_timeline_report(char *, size_t);
+ void ktm_liveactivitiesd_breakpoint_note(int, uint64_t, uint64_t, uint32_t, uint32_t);
+ void ktm_liveactivitiesd_breakpoint_report(char *, size_t);
+ 
+@@ -1554,6 +1565,55 @@
+ 	ktm_ui_exit_report(&ktm_keybagd_last_exit, line, capacity);
+ }
+ 
++static void
++ktm_keybagd_event_locked(char kind, pid_t pid)
++{
++	const unsigned index = ktm_keybagd_event_count++;
++	if (index < sizeof(ktm_keybagd_events) / sizeof(ktm_keybagd_events[0])) {
++		ktm_keybagd_events[index] = (struct ktm_keybagd_event){
++			.ticks = mach_absolute_time(), .pid = pid, .kind = kind,
++		};
++	}
++}
++
++void
++ktm_keybagd_spawn_note(proc_t process)
++{
++	if (os_atomic_load(&ktm_ui_exit_capture_mode, relaxed) < 6 ||
++	    strcmp(process->p_comm, "keybagd") != 0) {
++		return;
++	}
++	lck_spin_lock(&ktm_chronod_exit_lock);
++	ktm_keybagd_event_locked('S', proc_getpid(process));
++	lck_spin_unlock(&ktm_chronod_exit_lock);
++}
++
++void
++ktm_keybagd_timeline_report(char *line, size_t capacity)
++{
++	struct ktm_keybagd_event events[sizeof(ktm_keybagd_events) / sizeof(ktm_keybagd_events[0])];
++	lck_spin_lock(&ktm_chronod_exit_lock);
++	const unsigned count = ktm_keybagd_event_count;
++	memcpy(events, ktm_keybagd_events, sizeof(events));
++	lck_spin_unlock(&ktm_chronod_exit_lock);
++
++	const uint64_t brk = os_atomic_load(&ktm_liveactivitiesd_breakpoint_state, acquire) == 2 ?
++	    ktm_liveactivitiesd_first_breakpoint.ticks : 0;
++	int length = snprintf(line, capacity, "break=%llx seen=%u", (unsigned long long)brk, count);
++	for (unsigned index = 0; index < count && index < sizeof(events) / sizeof(events[0]); index++) {
++		if (length < 0 || (size_t)length >= capacity) {
++			break;
++		}
++		const struct ktm_keybagd_event event = events[index];
++		const int appended = snprintf(line + length, capacity - (size_t)length,
++		    " %c:%d:%llx", event.kind, event.pid, (unsigned long long)event.ticks);
++		if (appended < 0) {
++			break;
++		}
++		length += appended;
++	}
++}
++
+ void
+ ktm_liveactivitiesd_breakpoint_note(int pid, uint64_t pc, uint64_t lr, uint32_t esr, uint32_t slide)
+ {
+@@ -1566,6 +1626,7 @@
+ 	ktm_liveactivitiesd_first_breakpoint.lr = lr;
+ 	ktm_liveactivitiesd_first_breakpoint.esr = esr;
+ 	ktm_liveactivitiesd_first_breakpoint.slide = slide;
++	ktm_liveactivitiesd_first_breakpoint.ticks = mach_absolute_time();
+ 	os_atomic_store(&ktm_liveactivitiesd_breakpoint_state, 2, release);
+ }
+ 
+@@ -1715,6 +1776,9 @@
+ 	}
+ 	if (ktm_exit_snapshot) {
+ 		lck_spin_lock(&ktm_chronod_exit_lock);
++		if (ktm_capture_mode >= 6 && ktm_exit_snapshot == &ktm_keybagd_last_exit) {
++			ktm_keybagd_event_locked('X', proc_getpid(p));
++		}
+ 		*ktm_exit_snapshot = (struct ktm_ui_exit_snapshot){
+ 			.count = ktm_exit_snapshot->count + 1, .pid = proc_getpid(p), .status = rv,
+ 			.reason_namespace = exit_reason ? exit_reason->osr_namespace : 0,
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -4702,6 +4702,10 @@
+ 
+ 	/* flag exec has occurred, notify only if it has not failed due to FP Key error */
+ 	if (!error && ((p->p_lflag & P_LTERM_DECRYPTFAIL) == 0)) {
++#if defined(__arm64__)
++		extern void ktm_keybagd_spawn_note(proc_t);
++		ktm_keybagd_spawn_note(p);
++#endif
+ 		proc_knote(p, NOTE_EXEC);
+ 	}
+ 
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -1423,6 +1423,18 @@
+ 						length += extra;
+ 					}
+ 				}
++				if (usb >= 6 && length > 0 && (size_t)length < sizeof(checkpoint)) {
++					extern void ktm_keybagd_exit_report(char *, size_t);
++					extern void ktm_keybagd_timeline_report(char *, size_t);
++					char timeline[160];
++					ktm_keybagd_exit_report(lifecycle, sizeof(lifecycle));
++					ktm_keybagd_timeline_report(timeline, sizeof(timeline));
++					const int extra = snprintf(checkpoint + length, sizeof(checkpoint) - (size_t)length,
++					    "\nKB pid=%d %s\nTL %s", tracked[10].pid, lifecycle, timeline);
++					if (extra > 0) {
++						length += extra;
++					}
++				}
+ 				if (usb >= 3 && usb < 5) {
+ 					for (unsigned thread_index = 2; thread_index < 5; thread_index++) {
+ 						if (length <= 0 || (size_t)length >= sizeof(checkpoint)) {

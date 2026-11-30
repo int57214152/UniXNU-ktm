@@ -1,0 +1,94 @@
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -128,6 +128,7 @@
+ #include <mach/semaphore.h>
+ #include <mach/sync_policy.h>
+ #include <kern/clock.h>
++#include <kern/thread_call.h>
+ #include <sys/csr.h>
+ #include <mach/kern_return.h>
+ #include <mach/thread_act.h>            /* for thread_resume() */
+@@ -1259,6 +1260,73 @@
+ }
+ #endif
+ 
++#if defined(XNU_NATIVE_LEGACY_DISPLAY) && XNU_NATIVE_LEGACY_DISPLAY
++static void
++ktm_ui_checkpoint(thread_call_param_t unused0 __unused, thread_call_param_t unused1 __unused)
++{
++	extern volatile uint32_t native_legacy_stage;
++	extern volatile uint32_t native_legacy_chosen_scale;
++	extern volatile uint32_t native_legacy_frame_count;
++	extern volatile uint32_t native_legacy_retired_frames;
++	extern volatile uint32_t native_legacy_swap_accepted_count;
++	extern volatile uint32_t native_legacy_swap_rejected_count;
++	extern volatile uint32_t native_legacy_rej_reason;
++	extern volatile uint32_t native_legacy_transfer_calls;
++	extern volatile int native_legacy_transfer_status;
++	struct {
++		const char *name;
++		pid_t pid;
++	} tracked[] = {
++		{ "launchd", 0 },
++		{ "SpringBoard", 0 },
++		{ "backboardd", 0 },
++		{ "Setup", 0 },
++	};
++
++	proc_list_lock();
++	proc_t process;
++	ALLPROC_FOREACH(process) {
++		if (process->p_stat == SIDL || proc_is_shadow(process)) {
++			continue;
++		}
++		for (unsigned i = 0; i < sizeof(tracked) / sizeof(tracked[0]); i++) {
++			if (strncmp(process->p_comm, tracked[i].name, sizeof(process->p_comm)) == 0) {
++				tracked[i].pid = proc_pid(process);
++				break;
++			}
++		}
++	}
++	proc_list_unlock();
++
++	panic("KTM UI launchd=%d SpringBoard=%d backboardd=%d Setup=%d\n"
++	    "GOP=%u scale=%u frames=%u retired=%u\n"
++	    "swap ok=%u reject=%u reason=%u copy=%u status=%x",
++	    tracked[0].pid, tracked[1].pid, tracked[2].pid, tracked[3].pid,
++	    native_legacy_stage, native_legacy_chosen_scale, native_legacy_frame_count,
++	    native_legacy_retired_frames, native_legacy_swap_accepted_count,
++	    native_legacy_swap_rejected_count, native_legacy_rej_reason,
++	    native_legacy_transfer_calls, (unsigned)native_legacy_transfer_status);
++}
++
++static void
++ktm_arm_ui_checkpoint(void)
++{
++	unsigned seconds = 0;
++	if (!PE_parse_boot_argn("ktm-ui-checkpoint", &seconds, sizeof(seconds)) ||
++	    seconds < 30 || seconds > 300) {
++		return;
++	}
++	thread_call_t call = thread_call_allocate(ktm_ui_checkpoint, NULL);
++	if (call == NULL) {
++		printf("KTM UI checkpoint allocation failed\n");
++		return;
++	}
++	uint64_t deadline;
++	clock_interval_to_deadline(seconds, NSEC_PER_SEC, &deadline);
++	thread_call_enter_delayed(call, deadline);
++}
++#endif
++
+ void
+ bsdinit_task(void)
+ {
+@@ -1285,6 +1353,9 @@
+ 
+ 	bsd_init_kprintf("bsd_do_post - done");
+ 
++#if defined(XNU_NATIVE_LEGACY_DISPLAY) && XNU_NATIVE_LEGACY_DISPLAY
++	ktm_arm_ui_checkpoint();
++#endif
+ 	load_init_program(p);
+ 	lock_trace = 1;
+ }

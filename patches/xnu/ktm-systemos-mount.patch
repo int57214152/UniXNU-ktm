@@ -1,0 +1,99 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8046,6 +8046,83 @@
+ }
+ #endif
+ 
++#if defined(XNU_KTM_SYSTEMOS_MOUNT) && XNU_KTM_SYSTEMOS_MOUNT
++#if !CONFIG_UNION_MOUNTS
++#error ktm SystemOS requires native union mounts
++#endif
++extern int ktm_verified_os_device(dev_t);
++extern int ktm_verified_systemos_device(dev_t *, char *, size_t);
++
++static dev_t
++ktm_mount_device(mount_t mp)
++{
++	vnode_t node = vfs_devvp(mp);
++	if (!node) {
++		return NODEV;
++	}
++	dev_t device = vnode_specrdev(node);
++	vnode_put(node);
++	return device;
++}
++
++static int
++ktm_mount_systemos(proc_t p, user_addr_t scratch)
++{
++	vnode_t os_root = rootvnode;
++	mount_t os = vnode_mount(os_root);
++	dev_t os_device = ktm_mount_device(os);
++	dev_t systemos_device = NODEV;
++	char device_path[64] = {0};
++	if (!(vfs_flags(os) & MNT_RDONLY) || !ktm_verified_os_device(os_device) ||
++	    !ktm_verified_systemos_device(&systemos_device, device_path, sizeof(device_path)) ||
++	    os_device == systemos_device) {
++		return EAUTH;
++	}
++
++	/* The iPadOS 17 APFS mount request, as used by the upstream SystemOS path. */
++	uint8_t apfs_data[0x150] = {0};
++	user64_addr_t spec = scratch + 0x160;
++	uint64_t readonly = MNT_RDONLY;
++	uint16_t mode = 1;
++	uint32_t anonymous = 99;
++	memcpy(apfs_data, &spec, sizeof(spec));
++	memcpy(apfs_data + 8, &readonly, sizeof(readonly));
++	memcpy(apfs_data + 16, &mode, sizeof(mode));
++	memcpy(apfs_data + 0x144, &anonymous, sizeof(anonymous));
++	memcpy(apfs_data + 0x148, &anonymous, sizeof(anonymous));
++	struct mount_args args = {.type = scratch + 0x100, .path = scratch + 0x120,
++	    .flags = MNT_RDONLY | MNT_UNION, .data = scratch + 0x200};
++	int error;
++	if ((error = copyout("apfs", args.type, sizeof("apfs"))) ||
++	    (error = copyout("/", args.path, sizeof("/"))) ||
++	    (error = copyout(device_path, spec, strlen(device_path) + 1)) ||
++	    (error = copyout(apfs_data, args.data, sizeof(apfs_data)))) {
++		return error;
++	}
++
++	int32_t result = 0;
++	error = mount(p, &args, &result);
++	if (error) {
++		return error;
++	}
++	vnode_t mounted_root = NULLVP;
++	error = vnode_lookup("/", 0, &mounted_root, vfs_context_current());
++	if (error) {
++		return error;
++	}
++	mount_t systemos = vnode_mount(mounted_root);
++	dev_t actual = ktm_mount_device(systemos), checked = NODEV;
++	bool verified = actual == systemos_device &&
++	    (vfs_flags(systemos) & (MNT_RDONLY | MNT_UNION)) == (MNT_RDONLY | MNT_UNION) &&
++	    !strcmp(vfs_statfs(systemos)->f_fstypename, "apfs") &&
++	    vnode_mountedhere(os_root) == systemos && mounted_root == rootvnode &&
++	    ktm_verified_os_device(os_device) &&
++	    ktm_verified_systemos_device(&checked, NULL, 0) && actual == checked;
++	vnode_put(mounted_root);
++	return verified ? 0 : EAUTH;
++}
++#endif
++
+ static int
+ load_init_program_at_path(proc_t p, user_addr_t scratch_addr, const char* path, user_addr_t envp)
+ {
+@@ -8183,6 +8260,12 @@
+ 
+ 	(void) mach_vm_allocate_kernel(map, &scratch_addr, map_page_size, VM_FLAGS_ANYWHERE, VM_KERN_MEMORY_NONE);
+ 	user_addr_t init_envp = USER_ADDR_NULL;
++#if defined(XNU_KTM_SYSTEMOS_MOUNT) && XNU_KTM_SYSTEMOS_MOUNT
++	int ktm_systemos_error = ktm_mount_systemos(p, scratch_addr);
++	if (ktm_systemos_error) {
++		panic("KTM SystemOS mount failed: %d", ktm_systemos_error);
++	}
++#endif
+ #if defined(XNU_OWNER_CACHE_MOUNT) && XNU_OWNER_CACHE_MOUNT
+ 	boot_progress_stage("SystemOS mount enter");
+ 	int cache_error = native_owner_cache_prepare(p, (user_addr_t)scratch_addr, &init_envp);

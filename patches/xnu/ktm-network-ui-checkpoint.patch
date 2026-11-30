@@ -1,0 +1,192 @@
+--- a/iokit/bsddev/IOKitBSDInit.cpp
++++ b/iokit/bsddev/IOKitBSDInit.cpp
+@@ -110,11 +110,35 @@
+ 
+ #if defined(__arm64__)
+ static OSReturn ktm_network_family_status = kIOReturnNotReady;
++static unsigned ktm_network_family_phase;
++static unsigned ktm_network_stack_events;
++static bool ktm_network_observer_enabled;
++
++extern "C" void ktm_network_stack_note(IOService *, unsigned);
++
++extern "C" void
++ktm_network_stack_note(IOService *service, unsigned event)
++{
++	if (__atomic_load_n(&ktm_network_observer_enabled, __ATOMIC_RELAXED) &&
++	    strcmp(service->getMetaClass()->getClassName(), "IONetworkStack") == 0) {
++		__atomic_fetch_or(&ktm_network_stack_events, event, __ATOMIC_RELAXED);
++	}
++}
++
++extern "C" void
++ktm_network_stack_lifecycle(uint32_t *status, unsigned *phase, unsigned *events, unsigned *busy)
++{
++	*phase = __atomic_load_n(&ktm_network_family_phase, __ATOMIC_ACQUIRE);
++	*status = __atomic_load_n(&ktm_network_family_status, __ATOMIC_RELAXED);
++	*events = __atomic_load_n(&ktm_network_stack_events, __ATOMIC_RELAXED);
++	const auto root = IOService::getServiceRoot();
++	*busy = root ? root->getBusyState() : UINT32_MAX;
++}
+ 
+ extern "C" void
+ ktm_network_stack_snapshot(uint32_t *status, unsigned *published, unsigned *busy)
+ {
+-	*status = ktm_network_family_status;
++	*status = __atomic_load_n(&ktm_network_family_status, __ATOMIC_RELAXED);
+ 	auto matching = IOService::serviceMatching("IONetworkStack");
+ 	auto stack = matching ? IOService::copyMatchingService(matching) : nullptr;
+ 	*published = stack != nullptr;
+@@ -128,14 +152,23 @@
+ kern_return_t
+ IOKitBSDInit( void )
+ {
+-	IOService::publishResource("IOBSD");
+-
+ #if defined(__arm64__)
+ 	unsigned load_network_family = 0;
+ 	if (PE_parse_boot_argn("ktm-load-network-family", &load_network_family,
+-	    sizeof(load_network_family)) && load_network_family) {
+-		ktm_network_family_status = OSKext::loadKextWithIdentifier("com.apple.iokit.IONetworkingFamily",
++	    sizeof(load_network_family)) && load_network_family == 2) {
++		__atomic_store_n(&ktm_network_observer_enabled, true, __ATOMIC_RELAXED);
++	}
++#endif
++
++	IOService::publishResource("IOBSD");
++
++#if defined(__arm64__)
++	if (load_network_family) {
++		__atomic_store_n(&ktm_network_family_phase, 1, __ATOMIC_RELAXED);
++		const auto status = OSKext::loadKextWithIdentifier("com.apple.iokit.IONetworkingFamily",
+ 		    false, true, kOSKextExcludeNone, kOSKextExcludeNone);
++		__atomic_store_n(&ktm_network_family_status, status, __ATOMIC_RELAXED);
++		__atomic_store_n(&ktm_network_family_phase, 2, __ATOMIC_RELEASE);
+ 	}
+ #endif
+ 
+--- a/iokit/Kernel/IOService.cpp
++++ b/iokit/Kernel/IOService.cpp
+@@ -4756,6 +4756,10 @@
+  * called on exporting object instance
+  */
+ 
++#if defined(__arm64__)
++extern "C" void ktm_network_stack_note(IOService *, unsigned);
++#endif
++
+ bool
+ IOService::startCandidate( IOService * service )
+ {
+@@ -4927,7 +4931,13 @@
+ 		clock_get_uptime(&startTime);
+ 	}
+ 
++#if defined(__arm64__)
++	ktm_network_stack_note(service, 1);
++#endif
+ 	ok = service->start(this);
++#if defined(__arm64__)
++	ktm_network_stack_note(service, ok ? 2 : 4);
++#endif
+ 
+ 	if (recordTime) {
+ 		clock_get_uptime(&endTime);
+@@ -5401,6 +5411,9 @@
+ 
+ 		notifiers[0] = copyNotifiers(gIOMatchedNotification,
+ 		    kIOServiceMatchedState, 0xffffffff);
++#if defined(__arm64__)
++		ktm_network_stack_note(this, 8);
++#endif
+ 		if (0 == (__state[0] & kIOServiceFirstMatchState)) {
+ 			notifiers[1] = copyNotifiers(gIOFirstMatchNotification,
+ 			    kIOServiceFirstMatchState, 0xffffffff);
+--- a/osfmk/ipc/ktm_schelper_trace.h
++++ b/osfmk/ipc/ktm_schelper_trace.h
+@@ -34,6 +34,7 @@
+ void ktm_schelper_trace_file_event(struct ktm_schelper_lock_id, enum ktm_schelper_lock_event, int);
+ void ktm_schelper_trace_lifecycle(struct ktm_schelper_lock_id, int, char *, size_t,
+     struct ktm_schelper_client *);
++void ktm_lockdown_network_wait_report(char *, size_t);
+ int ktm_lockdown_advlock_report(char *, size_t, struct ktm_schelper_lock_id *, bool *);
+ 
+ #endif /* _IPC_KTM_SCHELPER_TRACE_H_ */
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -4576,6 +4576,9 @@
+ static LCK_GRP_DECLARE(ktm_lockdown_open_group, "lockdownd open checkpoint");
+ static LCK_MTX_DECLARE(ktm_lockdown_open_lock, &ktm_lockdown_open_group);
+ static unsigned ktm_lockdown_open_enabled;
++static bool ktm_lockdown_pref_open_success;
++static const char ktm_lockdown_pref_lock_path[] =
++    "/Library/Preferences/SystemConfiguration/preferences.plist-lock";
+ static struct ktm_lockdown_lock_observation {
+ 	const char *stage;
+ 	struct ktm_schelper_lock_id holder;
+@@ -4647,6 +4650,10 @@
+ 	    ktm_lockdown_open_state.phase != KTM_OPEN_RETURNED) {
+ 		ktm_lockdown_open_state.phase = phase;
+ 		ktm_lockdown_open_state.error = error;
++		if (phase == KTM_OPEN_RETURNED && error == 0 &&
++		    strcmp(ktm_lockdown_open_state.path, ktm_lockdown_pref_lock_path) == 0) {
++			ktm_lockdown_pref_open_success = true;
++		}
+ 	}
+ 	lck_mtx_unlock(&ktm_lockdown_open_lock);
+ }
+@@ -4728,6 +4735,19 @@
+ 		*held = identifiable ? holders.lock.holder : (struct ktm_schelper_lock_id){};
+ 	}
+ 	return identifiable ? pid : 0;
++}
++
++void
++ktm_lockdown_network_wait_report(char *line, size_t capacity)
++{
++	lck_mtx_lock(&ktm_lockdown_open_lock);
++	const bool trackedpref = strcmp(ktm_lockdown_open_state.path, ktm_lockdown_pref_lock_path) == 0;
++	const char *stage = ktm_lockdown_lock_state.stage;
++	const char *wait = ktm_lockdown_open_state.phase == KTM_OPEN_ADVLOCK && stage ? stage : "none";
++	(void)snprintf(line, capacity, "prefok=%u trackedpref=%u phase=%u error=%d wait=%s",
++	    ktm_lockdown_pref_open_success, trackedpref, ktm_lockdown_open_state.phase,
++	    ktm_lockdown_open_state.error, wait);
++	lck_mtx_unlock(&ktm_lockdown_open_lock);
+ }
+ 
+ void
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -1359,6 +1359,21 @@
+ 	unsigned sample = 0;
+ 	PE_parse_boot_argn("ktm-ui-backtrace", &sample, sizeof(sample));
+ 	if (sample == KTM_SCHELPER_CLIENT_MODE) {
++		unsigned network_trial = 0;
++		PE_parse_boot_argn("ktm-load-network-family", &network_trial, sizeof(network_trial));
++		if (network_trial == 2) {
++			extern void ktm_network_stack_lifecycle(uint32_t *, unsigned *, unsigned *, unsigned *);
++			uint32_t load;
++			unsigned loadphase, events, busy;
++			char wait[96];
++			char deep[320] = {};
++			ktm_network_stack_lifecycle(&load, &loadphase, &events, &busy);
++			ktm_lockdown_network_wait_report(wait, sizeof(wait));
++			ktm_ui_user_stack(tracked[1].pid, deep, sizeof(deep), 7, 0);
++			panic("KTM NETUI load=%x loadphase=%u net=%x busy=%u ld=%d SB=%d BB=%d Setup=%d retired=%u\n%s\nSB %s",
++			    load, loadphase, events, busy, tracked[7].pid, tracked[1].pid,
++			    tracked[2].pid, tracked[3].pid, native_legacy_retired_frames, wait, deep);
++		}
+ 		char lock[88];
+ 		char journal[120];
+ 		char name[24] = {};
+@@ -1369,9 +1384,7 @@
+ 		bool waiting = false;
+ 		const pid_t holder = ktm_lockdown_advlock_report(lock, sizeof(lock), &held, &waiting);
+ 		ktm_schelper_trace_lifecycle(held, holder, journal, sizeof(journal), &client);
+-		unsigned network_trial = 0;
+-		if (PE_parse_boot_argn("ktm-load-network-family", &network_trial, sizeof(network_trial)) &&
+-		    network_trial) {
++		if (network_trial) {
+ 			extern void ktm_network_stack_snapshot(uint32_t *, unsigned *, unsigned *);
+ 			uint32_t load;
+ 			unsigned published, busy;

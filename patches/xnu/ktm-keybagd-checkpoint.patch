@@ -1,0 +1,81 @@
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1501,7 +1501,7 @@
+ 	int status;
+ 	unsigned reason_namespace;
+ 	uint64_t reason_code;
+-} ktm_chronod_last_exit, ktm_liveactivitiesd_last_exit;
++} ktm_chronod_last_exit, ktm_liveactivitiesd_last_exit, ktm_keybagd_last_exit;
+ 
+ static unsigned ktm_liveactivitiesd_breakpoint_state;
+ static struct {
+@@ -1515,6 +1515,7 @@
+ void ktm_chronod_exit_enable(unsigned);
+ void ktm_chronod_exit_report(char *, size_t);
+ void ktm_liveactivitiesd_exit_report(char *, size_t);
++void ktm_keybagd_exit_report(char *, size_t);
+ void ktm_liveactivitiesd_breakpoint_note(int, uint64_t, uint64_t, uint32_t, uint32_t);
+ void ktm_liveactivitiesd_breakpoint_report(char *, size_t);
+ 
+@@ -1545,6 +1546,12 @@
+ ktm_liveactivitiesd_exit_report(char *line, size_t capacity)
+ {
+ 	ktm_ui_exit_report(&ktm_liveactivitiesd_last_exit, line, capacity);
++}
++
++void
++ktm_keybagd_exit_report(char *line, size_t capacity)
++{
++	ktm_ui_exit_report(&ktm_keybagd_last_exit, line, capacity);
+ }
+ 
+ void
+@@ -1703,6 +1710,8 @@
+ 		ktm_exit_snapshot = &ktm_chronod_last_exit;
+ 	} else if (ktm_capture_mode >= 4 && strcmp(p->p_comm, "liveactivitiesd") == 0) {
+ 		ktm_exit_snapshot = &ktm_liveactivitiesd_last_exit;
++	} else if (ktm_capture_mode >= 5 && strcmp(p->p_comm, "keybagd") == 0) {
++		ktm_exit_snapshot = &ktm_keybagd_last_exit;
+ 	}
+ 	if (ktm_exit_snapshot) {
+ 		lck_spin_lock(&ktm_chronod_exit_lock);
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -1341,6 +1341,7 @@
+ 		{ "lockdownd", 0 },
+ 		{ "chronod", 0 },
+ 		{ "liveactivitiesd", 0 },
++		{ "keybagd", 0 },
+ 	};
+ 
+ 	proc_list_lock();
+@@ -1397,7 +1398,7 @@
+ 				if (added > 0) {
+ 					length += added;
+ 				}
+-				if (usb == 4 && length > 0 && (size_t)length < sizeof(checkpoint)) {
++				if (usb >= 4 && length > 0 && (size_t)length < sizeof(checkpoint)) {
+ 					extern void ktm_liveactivitiesd_exit_report(char *, size_t);
+ 					extern void ktm_liveactivitiesd_breakpoint_report(char *, size_t);
+ 					char breakpoint[96];
+@@ -1410,7 +1411,19 @@
+ 						length += extra;
+ 					}
+ 				}
+-				if (usb >= 3) {
++				if (usb == 5 && length > 0 && (size_t)length < sizeof(checkpoint)) {
++					extern void ktm_keybagd_exit_report(char *, size_t);
++					char second[148] = {};
++					ktm_keybagd_exit_report(lifecycle, sizeof(lifecycle));
++					ktm_ui_user_stack(tracked[10].pid, worker, sizeof(worker), 0, 0);
++					ktm_ui_user_stack(tracked[10].pid, second, sizeof(second), 0, 1);
++					const int extra = snprintf(checkpoint + length, sizeof(checkpoint) - (size_t)length,
++					    "\nKB pid=%d %s\nK0 %s\nK1 %s", tracked[10].pid, lifecycle, worker, second);
++					if (extra > 0) {
++						length += extra;
++					}
++				}
++				if (usb >= 3 && usb < 5) {
+ 					for (unsigned thread_index = 2; thread_index < 5; thread_index++) {
+ 						if (length <= 0 || (size_t)length >= sizeof(checkpoint)) {
+ 							break;

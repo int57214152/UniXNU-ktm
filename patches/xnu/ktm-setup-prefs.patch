@@ -1,0 +1,16 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8324,6 +8324,13 @@
+ 	if (ktm_publish_apple_keystore() != 0) {
+ 		printf("KTM keystore: AppleKeyStore publication failed\n");
+ 	}
++	extern int ktm_write_setup_prefs(void);
++	int setup_prefs_error = ktm_write_setup_prefs();
++	if (setup_prefs_error) {
++		printf("KTM setup: preference write failed: %d\n", setup_prefs_error);
++	} else {
++		printf("KTM setup: Setup Assistant skipped, display sleep disabled\n");
++	}
+ #endif
+ #if defined(XNU_BOOT_PROGRESS) && XNU_BOOT_PROGRESS
+ 	extern int sheng_boot_watchdog_policy(void *, uint64_t);

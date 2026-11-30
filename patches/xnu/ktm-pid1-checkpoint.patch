@@ -1,0 +1,51 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8053,6 +8053,10 @@
+ extern int ktm_verified_os_device(dev_t);
+ extern int ktm_verified_systemos_device(dev_t *, char *, size_t);
+ 
++#if defined(XNU_KTM_PID1_CHECKPOINT) && XNU_KTM_PID1_CHECKPOINT
++unsigned ktm_systemos_mounted;
++#endif
++
+ static dev_t
+ ktm_mount_device(mount_t mp)
+ {
+@@ -8265,6 +8265,9 @@
+ 	if (ktm_systemos_error) {
+ 		panic("KTM SystemOS mount failed: %d", ktm_systemos_error);
+ 	}
++#if defined(XNU_KTM_PID1_CHECKPOINT) && XNU_KTM_PID1_CHECKPOINT
++	__atomic_store_n(&ktm_systemos_mounted, 1, __ATOMIC_RELEASE);
++#endif
+ #endif
+ #if defined(XNU_OWNER_CACHE_MOUNT) && XNU_OWNER_CACHE_MOUNT
+ 	boot_progress_stage("SystemOS mount enter");
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -102,6 +102,25 @@
+ 
+ 	code = arm_get_syscall_number(state);
+ 
++#if defined(XNU_KTM_PID1_CHECKPOINT) && XNU_KTM_PID1_CHECKPOINT
++	extern unsigned ktm_systemos_mounted;
++	extern void ktm_queue_pid1_checkpoint(uint64_t, unsigned);
++	static unsigned ktm_pid1_observed;
++	if (proc_pid(proc) == 1 && is_saved_state64(state) &&
++	    PSR64_IS_USER(get_saved_state_cpsr(state)) &&
++	    __atomic_load_n(&ktm_systemos_mounted, __ATOMIC_ACQUIRE) &&
++	    !__atomic_load_n(&ktm_pid1_observed, __ATOMIC_RELAXED)) {
++		int requested = 0;
++		char comm[16];
++		proc_name(1, comm, sizeof(comm));
++		if (!strcmp(comm, "launchd") &&
++		    PE_parse_boot_argn("ktm-pid1-checkpoint", &requested, sizeof(requested)) && requested &&
++		    !__atomic_exchange_n(&ktm_pid1_observed, 1, __ATOMIC_RELAXED)) {
++			ktm_queue_pid1_checkpoint(get_saved_state_pc(state), code);
++		}
++	}
++#endif
++
+ #define unix_syscall_kprintf(x...)      /* kprintf("unix_syscall: " x) */
+ 
+ 	if (kdebug_enable && !code_is_kdebug_trace(code)) {

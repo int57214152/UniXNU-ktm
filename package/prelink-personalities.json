@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "kernelcache_sha256": "f18b4df865405f2a287b84977d7aca745e056d656d9fc9df1662970ce2969de7",
+  "omit": [
+    {
+      "bundle": "com.apple.driver.AppleARMPlatform",
+      "personality": "AppleARMCPU",
+      "expected": {
+        "IOClass": "AppleARMCPU",
+        "IONameMatch": "cpu",
+        "IOProbeScore": 100,
+        "IOProviderClass": "IOPlatformDevice"
+      },
+      "reason": "The SM8750 CPU0 node is served by native ArmCpu; the original Apple CPU driver is incompatible with this board. Retain the dependency module and its other personalities."
+    }
+  ]
+}

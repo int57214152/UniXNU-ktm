@@ -1,0 +1,212 @@
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -4575,6 +4575,12 @@
+ static LCK_GRP_DECLARE(ktm_lockdown_open_group, "lockdownd open checkpoint");
+ static LCK_MTX_DECLARE(ktm_lockdown_open_lock, &ktm_lockdown_open_group);
+ static unsigned ktm_lockdown_open_enabled;
++static struct ktm_lockdown_lock_observation {
++	const char *stage;
++	uintptr_t holder;
++	pid_t owner_pid;
++	unsigned flags;
++} ktm_lockdown_lock_state;
+ static struct {
+ 	uint64_t tid;
+ 	unsigned flags;
+@@ -4586,6 +4592,8 @@
+ 
+ void ktm_lockdown_open_enable(void);
+ void ktm_lockdown_open_report(char *, size_t);
++void ktm_lockdown_advlock_observe(const char *, uintptr_t, pid_t, unsigned);
++void ktm_lockdown_advlock_report(char *, size_t);
+ 
+ void
+ ktm_lockdown_open_enable(void)
+@@ -4611,6 +4619,7 @@
+ 	bool available = !ktm_lockdown_open_state.tid ||
+ 	    ktm_lockdown_open_state.phase == KTM_OPEN_RETURNED;
+ 	if (available) {
++		ktm_lockdown_lock_state = (struct ktm_lockdown_lock_observation){};
+ 		ktm_lockdown_open_state.tid = thread_tid(current_thread());
+ 		ktm_lockdown_open_state.flags = uap->flags;
+ 		ktm_lockdown_open_state.phase = KTM_OPEN_ENTERED;
+@@ -4640,6 +4649,76 @@
+ 		ktm_lockdown_open_state.error = error;
+ 	}
+ 	lck_mtx_unlock(&ktm_lockdown_open_lock);
++}
++
++void
++ktm_lockdown_advlock_observe(const char *stage, uintptr_t holder, pid_t pid, unsigned flags)
++{
++	if (!os_atomic_load(&ktm_lockdown_open_enabled, relaxed)) {
++		return;
++	}
++	const uint64_t tid = thread_tid(current_thread());
++	lck_mtx_lock(&ktm_lockdown_open_lock);
++	if (ktm_lockdown_open_state.tid == tid &&
++	    ktm_lockdown_open_state.phase == KTM_OPEN_ADVLOCK) {
++		ktm_lockdown_lock_state = (struct ktm_lockdown_lock_observation){
++			.stage = stage, .holder = holder, .owner_pid = pid, .flags = flags,
++		};
++	}
++	lck_mtx_unlock(&ktm_lockdown_open_lock);
++}
++
++struct ktm_lockdown_fd_holders {
++	struct ktm_lockdown_lock_observation lock;
++	pid_t first_pid;
++	unsigned matches;
++};
++
++static int
++ktm_lockdown_find_holder(proc_t p, void *context)
++{
++	struct ktm_lockdown_fd_holders *holders = context;
++	struct fileproc *fp;
++	proc_fdlock(p);
++	fdt_foreach(fp, p) {
++		if (FILEGLOB_DTYPE(fp->fp_glob) != DTYPE_VNODE) {
++			continue;
++		}
++		uintptr_t key = holders->lock.flags & F_OFD_LOCK ?
++		    (uintptr_t)ofd_to_id(fp->fp_glob) : (uintptr_t)fp->fp_glob;
++		if (key == holders->lock.holder) {
++			if (!holders->matches) {
++				holders->first_pid = proc_pid(p);
++			}
++			holders->matches++;
++			break;
++		}
++	}
++	proc_fdunlock(p);
++	return PROC_RETURNED;
++}
++
++void
++ktm_lockdown_advlock_report(char *line, size_t capacity)
++{
++	struct ktm_lockdown_fd_holders holders = {};
++	lck_mtx_lock(&ktm_lockdown_open_lock);
++	const bool active = ktm_lockdown_open_state.phase == KTM_OPEN_ADVLOCK;
++	holders.lock = ktm_lockdown_lock_state;
++	lck_mtx_unlock(&ktm_lockdown_open_lock);
++
++	if (active && holders.lock.holder &&
++	    (holders.lock.flags & (F_FLOCK | F_OFD_LOCK))) {
++		proc_iterate(PROC_ALLPROCLIST | PROC_NOWAITTRANS,
++		    ktm_lockdown_find_holder, &holders, NULL, NULL);
++	}
++	const pid_t pid = holders.lock.owner_pid ?: holders.first_pid;
++	char name[24] = {};
++	if (pid > 0) {
++		proc_name(pid, name, sizeof(name));
++	}
++	(void)snprintf(line, capacity, "lock=%s active=%u holder=%d %s matches=%u type=%x",
++	    holders.lock.stage ?: "none", active, pid, name, holders.matches, holders.lock.flags);
+ }
+ 
+ void
+--- a/bsd/vfs/kpi_vfs.c
++++ b/bsd/vfs/kpi_vfs.c
+@@ -5649,6 +5649,10 @@
+ 	} else {
+ 		if ((vp->v_flag & VLOCKLOCAL)) {
+ 			/* Advisory locking done at this layer */
++#if defined(__arm64__)
++			extern void ktm_lockdown_advlock_observe(const char *, uintptr_t, pid_t, unsigned);
++			ktm_lockdown_advlock_observe("vop-local", 0, 0, 0);
++#endif
+ 			_err = lf_advlock(&a);
+ 		} else if (flags & F_OFD_LOCK) {
+ 			/* Non-local locking doesn't work for OFD locks */
+@@ -5658,6 +5662,10 @@
+ 			_err = err_advlock(&a);
+ 		} else {
+ 			/* Advisory locking done by underlying filesystem */
++#if defined(__arm64__)
++			extern void ktm_lockdown_advlock_observe(const char *, uintptr_t, pid_t, unsigned);
++			ktm_lockdown_advlock_observe("vop-filesystem", 0, 0, 0);
++#endif
+ 			_err = (*vp->v_op[vnop_advlock_desc.vdesc_offset])(&a);
+ 		}
+ 		DTRACE_FSINFO(advlock, vnode_t, vp);
+--- a/bsd/kern/kern_lockf.c
++++ b/bsd/kern/kern_lockf.c
+@@ -119,6 +119,10 @@
+ 
+ KALLOC_TYPE_DEFINE(KT_LOCKF, struct lockf, KT_PRIV_ACCT);
+ 
++#if defined(__arm64__)
++extern void ktm_lockdown_advlock_observe(const char *, uintptr_t, pid_t, unsigned);
++#endif
++
+ #define NOLOCKF (struct lockf *)0
+ #define SELF    0x1
+ #define OTHERS  0x2
+@@ -210,6 +214,9 @@
+ 	u_quad_t size;
+ 	int error;
+ 	struct lockf **head = &vp->v_lockf;
++#if defined(__arm64__)
++	ktm_lockdown_advlock_observe("lf-enter", 0, 0, 0);
++#endif
+ 
+ 	/* XXX HFS may need a !vnode_isreg(vp) EISDIR error here */
+ 
+@@ -320,7 +327,13 @@
+ 		lock->lf_flags |= F_WAKE1_SAFE;
+ 	}
+ 
++#if defined(__arm64__)
++	ktm_lockdown_advlock_observe("lf-vnode-mutex", 0, 0, 0);
++#endif
+ 	lck_mtx_lock(&vp->v_lock);      /* protect the lockf list */
++#if defined(__arm64__)
++	ktm_lockdown_advlock_observe("lf-scan", 0, 0, 0);
++#endif
+ 	/*
+ 	 * Do the requested operation.
+ 	 */
+@@ -758,6 +771,10 @@
+ 			lf_printlist("lf_setlock(block)", block);
+ 		}
+ #endif /* LOCKF_DEBUGGING */
++#if defined(__arm64__)
++		ktm_lockdown_advlock_observe("lf-wait", (uintptr_t)block->lf_id,
++		    block->lf_owner ? proc_pid(block->lf_owner) : 0, block->lf_flags);
++#endif
+ 		DTRACE_FSINFO(advlock__wait, vnode_t, vp);
+ 
+ 		if (lock->lf_flags & F_POSIX) {
+@@ -774,6 +791,9 @@
+ 			error = msleep(lock, &vp->v_lock, priority, lockstr_np, timeout);
+ 		}
+ 
++#if defined(__arm64__)
++		ktm_lockdown_advlock_observe("lf-resumed", 0, 0, 0);
++#endif
+ 		if (error == 0 && (lock->lf_flags & F_ABORT) != 0) {
+ 			error = EBADF;
+ 		}
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -1352,13 +1352,16 @@
+ 	PE_parse_boot_argn("ktm-ui-backtrace", &sample, sizeof(sample));
+ 	if (sample == 5) {
+ 		extern void ktm_lockdown_open_report(char *, size_t);
++		extern void ktm_lockdown_advlock_report(char *, size_t);
+ 		char io[196];
++		char lock[100];
+ 		char server[148] = {};
+ 		ktm_lockdown_open_report(io, sizeof(io));
++		ktm_lockdown_advlock_report(lock, sizeof(lock));
+ 		ktm_ui_user_stack(tracked[7].pid, server, sizeof(server), 0, 0);
+-		panic("KTM OPEN ld=%d pd=%d SB=%d retired=%u\n%s\nL0 %s",
++		panic("KTM OPEN ld=%d pd=%d SB=%d retired=%u\n%s\n%s\nL0 %s",
+ 		    tracked[7].pid, tracked[4].pid, tracked[1].pid,
+-		    native_legacy_retired_frames, io, server);
++		    native_legacy_retired_frames, io, lock, server);
+ 	}
+ 	if (sample == 4) {
+ 		char server_main[148] = {};

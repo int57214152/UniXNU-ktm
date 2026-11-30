@@ -1,0 +1,157 @@
+--- a/iokit/bsddev/IOKitBSDInit.cpp
++++ b/iokit/bsddev/IOKitBSDInit.cpp
+@@ -35,6 +35,7 @@
+ #include <IOKit/IOPlatformExpert.h>
+ #include <IOKit/IOUserClient.h>
+ #include <libkern/c++/OSAllocation.h>
++#include <libkern/c++/OSKext.h>
+ 
+ extern "C" {
+ #include <libkern/amfi/amfi.h>
+@@ -107,10 +108,36 @@
+ thread_call_t corefile_open_call = NULL;
+ #endif
+ 
++#if defined(__arm64__)
++static OSReturn ktm_network_family_status = kIOReturnNotReady;
++
++extern "C" void
++ktm_network_stack_snapshot(uint32_t *status, unsigned *published, unsigned *busy)
++{
++	*status = ktm_network_family_status;
++	auto matching = IOService::serviceMatching("IONetworkStack");
++	auto stack = matching ? IOService::copyMatchingService(matching) : nullptr;
++	*published = stack != nullptr;
++	OSSafeReleaseNULL(stack);
++	OSSafeReleaseNULL(matching);
++	const auto root = IOService::getServiceRoot();
++	*busy = root ? root->getBusyState() : UINT32_MAX;
++}
++#endif
++
+ kern_return_t
+ IOKitBSDInit( void )
+ {
+ 	IOService::publishResource("IOBSD");
++
++#if defined(__arm64__)
++	unsigned load_network_family = 0;
++	if (PE_parse_boot_argn("ktm-load-network-family", &load_network_family,
++	    sizeof(load_network_family)) && load_network_family) {
++		ktm_network_family_status = OSKext::loadKextWithIdentifier("com.apple.iokit.IONetworkingFamily",
++		    false, true, kOSKextExcludeNone, kOSKextExcludeNone);
++	}
++#endif
+ 
+ #if IOPOLLED_COREFILE
+ 	corefile_open_call = thread_call_allocate_with_options(IOOpenPolledCoreFile, NULL, THREAD_CALL_PRIORITY_KERNEL, THREAD_CALL_OPTIONS_ONCE);
+--- a/osfmk/ipc/ktm_schelper_trace.h
++++ b/osfmk/ipc/ktm_schelper_trace.h
+@@ -34,6 +34,6 @@
+ void ktm_schelper_trace_file_event(struct ktm_schelper_lock_id, enum ktm_schelper_lock_event, int);
+ void ktm_schelper_trace_lifecycle(struct ktm_schelper_lock_id, int, char *, size_t,
+     struct ktm_schelper_client *);
+-int ktm_lockdown_advlock_report(char *, size_t, struct ktm_schelper_lock_id *);
++int ktm_lockdown_advlock_report(char *, size_t, struct ktm_schelper_lock_id *, bool *);
+ 
+ #endif /* _IPC_KTM_SCHELPER_TRACE_H_ */
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -4700,7 +4700,7 @@
+ }
+ 
+ pid_t
+-ktm_lockdown_advlock_report(char *line, size_t capacity, struct ktm_schelper_lock_id *held)
++ktm_lockdown_advlock_report(char *line, size_t capacity, struct ktm_schelper_lock_id *held, bool *waiting)
+ {
+ 	struct ktm_lockdown_fd_holders holders = {};
+ 	lck_mtx_lock(&ktm_lockdown_open_lock);
+@@ -4720,6 +4720,9 @@
+ 	}
+ 	(void)snprintf(line, capacity, "lock=%s active=%u holder=%d %s matches=%u type=%x",
+ 	    holders.lock.stage ?: "none", active, pid, name, holders.matches, holders.lock.flags);
++	if (waiting) {
++		*waiting = active && holders.lock.stage && strcmp(holders.lock.stage, "lf-wait") == 0;
++	}
+ 	const bool identifiable = active && (holders.lock.owner_pid > 0 || holders.matches == 1);
+ 	if (held) {
+ 		*held = identifiable ? holders.lock.holder : (struct ktm_schelper_lock_id){};
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -1366,8 +1366,30 @@
+ 		char client_main[148] = {};
+ 		struct ktm_schelper_lock_id held = {};
+ 		struct ktm_schelper_client client;
+-		const pid_t holder = ktm_lockdown_advlock_report(lock, sizeof(lock), &held);
++		bool waiting = false;
++		const pid_t holder = ktm_lockdown_advlock_report(lock, sizeof(lock), &held, &waiting);
+ 		ktm_schelper_trace_lifecycle(held, holder, journal, sizeof(journal), &client);
++		unsigned network_trial = 0;
++		if (PE_parse_boot_argn("ktm-load-network-family", &network_trial, sizeof(network_trial)) &&
++		    network_trial) {
++			extern void ktm_network_stack_snapshot(uint32_t *, unsigned *, unsigned *);
++			uint32_t load;
++			unsigned published, busy;
++			ktm_network_stack_snapshot(&load, &published, &busy);
++			if (waiting) {
++				char receiving[148] = {};
++				const pid_t pid = client.pid <= INT32_MAX ? (pid_t)client.pid : 0;
++				ktm_ui_sample_thread(pid, client.version, client.reply_thread,
++				    receiving, sizeof(receiving), 0, 1);
++				panic("KTM SCNET load=%x stack=%u busy=%u ld=%d SB=%d retired=%u\n%s\n%s\nR %s",
++				    load, published, busy, tracked[7].pid, tracked[1].pid,
++				    native_legacy_retired_frames, lock, journal, receiving);
++			}
++			printf("KTM SCNET load=%x stack=%u busy=%u ld=%d SB=%d retired=%u\n%s\n",
++			    load, published, busy, tracked[7].pid, tracked[1].pid,
++			    native_legacy_retired_frames, lock);
++			return;
++		}
+ 		const pid_t pid = client.pid <= INT32_MAX ? (pid_t)client.pid : 0;
+ 		proc_t process = pid > 0 ? proc_find(pid) : PROC_NULL;
+ 		if (process != PROC_NULL) {
+@@ -1388,7 +1410,7 @@
+ 		char journal[264];
+ 		char fourth[148] = {};
+ 		struct ktm_schelper_lock_id held = {};
+-		const pid_t holder = ktm_lockdown_advlock_report(lock, sizeof(lock), &held);
++		const pid_t holder = ktm_lockdown_advlock_report(lock, sizeof(lock), &held, NULL);
+ 		ktm_schelper_trace_lifecycle(held, holder, journal, sizeof(journal), NULL);
+ 		ktm_ui_user_stack(holder, fourth, sizeof(fourth), 0, 3);
+ 		panic("KTM SCLOCK ld=%d pd=%d SB=%d retired=%u\n%s\n%s\nH3 %s",
+@@ -1401,7 +1423,7 @@
+ 		char messages[104];
+ 		char third[148] = {};
+ 		char client_main[148] = {};
+-		const pid_t holder = ktm_lockdown_advlock_report(lock, sizeof(lock), NULL);
++		const pid_t holder = ktm_lockdown_advlock_report(lock, sizeof(lock), NULL, NULL);
+ 		const unsigned sender = ktm_schelper_trace_report(messages, sizeof(messages));
+ 		ktm_ui_user_stack(holder, third, sizeof(third), 0, 2);
+ 		ktm_ui_user_stack(sender <= INT32_MAX ? (pid_t)sender : 0, client_main, sizeof(client_main), 0, 0);
+@@ -1415,7 +1437,7 @@
+ 		char messages[84];
+ 		char holder_main[148] = {};
+ 		char holder_worker[148] = {};
+-		const pid_t holder = ktm_lockdown_advlock_report(lock, sizeof(lock), NULL);
++		const pid_t holder = ktm_lockdown_advlock_report(lock, sizeof(lock), NULL, NULL);
+ 		ktm_schelper_trace_report(messages, sizeof(messages));
+ 		ktm_ui_user_stack(holder, holder_main, sizeof(holder_main), 0, 0);
+ 		ktm_ui_user_stack(holder, holder_worker, sizeof(holder_worker), 0, 1);
+@@ -1429,7 +1451,7 @@
+ 		char lock[100];
+ 		char server[148] = {};
+ 		ktm_lockdown_open_report(io, sizeof(io));
+-		ktm_lockdown_advlock_report(lock, sizeof(lock), NULL);
++		ktm_lockdown_advlock_report(lock, sizeof(lock), NULL, NULL);
+ 		ktm_ui_user_stack(tracked[7].pid, server, sizeof(server), 0, 0);
+ 		panic("KTM OPEN ld=%d pd=%d SB=%d retired=%u\n%s\n%s\nL0 %s",
+ 		    tracked[7].pid, tracked[4].pid, tracked[1].pid,
+@@ -1487,7 +1509,7 @@
+ {
+ 	unsigned seconds = 0;
+ 	if (!PE_parse_boot_argn("ktm-ui-checkpoint", &seconds, sizeof(seconds)) ||
+-	    seconds < 30 || seconds > 300) {
++	    seconds < 30 || seconds > 600) {
+ 		return;
+ 	}
+ 	unsigned sample = 0;

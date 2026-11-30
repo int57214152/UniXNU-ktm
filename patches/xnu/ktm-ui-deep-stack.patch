@@ -1,0 +1,62 @@
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -1263,11 +1263,11 @@
+ 
+ #if defined(XNU_NATIVE_LEGACY_DISPLAY) && XNU_NATIVE_LEGACY_DISPLAY
+ static void
+-ktm_ui_user_stack(pid_t pid, char *line, size_t capacity)
++ktm_ui_user_stack(pid_t pid, char *line, size_t capacity, unsigned first_tail)
+ {
+ 	uint32_t slide = UINT32_MAX;
+ 	unsigned thread_count = 0;
+-	uintptr_t frames[8] = {};
++	uintptr_t frames[24] = {};
+ 	struct backtrace_user_info info = BTUINFO_INIT;
+ 	info.btui_error = ESRCH;
+ 	unsigned count = 0;
+@@ -1281,16 +1281,21 @@
+ 			if (thread != THREAD_NULL) {
+ 				struct backtrace_control control = BTCTL_INIT;
+ 				control.btc_user_thread = thread;
+-				count = backtrace_user(frames, sizeof(frames) / sizeof(frames[0]), &control, &info);
++				unsigned limit = first_tail ? sizeof(frames) / sizeof(frames[0]) : 8;
++				count = backtrace_user(frames, limit, &control, &info);
+ 				thread_deallocate(thread);
+ 			}
+ 		}
+ 		proc_rele(process);
+ 	}
+ 
+-	int used = snprintf(line, capacity, "slide=%x threads=%u err=%d", slide, thread_count,
+-	    info.btui_error);
++	const unsigned tail = first_tail < count ? first_tail : 0;
++	int used = snprintf(line, capacity, "slide=%x threads=%u err=%d n=%u tail=%u",
++	    slide, thread_count, info.btui_error, count, tail);
+ 	for (unsigned i = 0; i < count && used >= 0 && (size_t)used < capacity; i++) {
++		if (i != 0 && i < tail) {
++			continue;
++		}
+ 		int length = snprintf(line + used, capacity - (size_t)used, " %llx",
+ 		    (unsigned long long)frames[i]);
+ 		if (length < 0) {
+@@ -1340,9 +1345,17 @@
+ 	char springboard[148] = {};
+ 	char backboard[148] = {};
+ 	unsigned sample = 0;
+-	if (PE_parse_boot_argn("ktm-ui-backtrace", &sample, sizeof(sample)) && sample == 1) {
+-		ktm_ui_user_stack(tracked[1].pid, springboard, sizeof(springboard));
+-		ktm_ui_user_stack(tracked[2].pid, backboard, sizeof(backboard));
++	PE_parse_boot_argn("ktm-ui-backtrace", &sample, sizeof(sample));
++	if (sample == 2) {
++		char deep[320] = {};
++		ktm_ui_user_stack(tracked[1].pid, deep, sizeof(deep), 7);
++		panic("KTM UI deep SB=%d BB=%d Setup=%d scale=%u retired=%u\nSB %s",
++		    tracked[1].pid, tracked[2].pid, tracked[3].pid, native_legacy_chosen_scale,
++		    native_legacy_retired_frames, deep);
++	}
++	if (sample == 1) {
++		ktm_ui_user_stack(tracked[1].pid, springboard, sizeof(springboard), 0);
++		ktm_ui_user_stack(tracked[2].pid, backboard, sizeof(backboard), 0);
+ 		panic("KTM UI stacks SB=%d BB=%d Setup=%d scale=%u retired=%u\nSB %s\nBB %s",
+ 		    tracked[1].pid, tracked[2].pid, tracked[3].pid, native_legacy_chosen_scale,
+ 		    native_legacy_retired_frames, springboard, backboard);

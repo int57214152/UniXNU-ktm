@@ -1,0 +1,208 @@
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -1350,6 +1350,16 @@
+ 	char backboard[148] = {};
+ 	unsigned sample = 0;
+ 	PE_parse_boot_argn("ktm-ui-backtrace", &sample, sizeof(sample));
++	if (sample == 5) {
++		extern void ktm_lockdown_open_report(char *, size_t);
++		char io[196];
++		char server[148] = {};
++		ktm_lockdown_open_report(io, sizeof(io));
++		ktm_ui_user_stack(tracked[7].pid, server, sizeof(server), 0, 0);
++		panic("KTM OPEN ld=%d pd=%d SB=%d retired=%u\n%s\nL0 %s",
++		    tracked[7].pid, tracked[4].pid, tracked[1].pid,
++		    native_legacy_retired_frames, io, server);
++	}
+ 	if (sample == 4) {
+ 		char server_main[148] = {};
+ 		char server_worker[148] = {};
+@@ -1404,6 +1414,11 @@
+ 	if (!PE_parse_boot_argn("ktm-ui-checkpoint", &seconds, sizeof(seconds)) ||
+ 	    seconds < 30 || seconds > 300) {
+ 		return;
++	}
++	unsigned sample = 0;
++	if (PE_parse_boot_argn("ktm-ui-backtrace", &sample, sizeof(sample)) && sample == 5) {
++		extern void ktm_lockdown_open_enable(void);
++		ktm_lockdown_open_enable();
+ 	}
+ 	thread_call_t call = thread_call_allocate(ktm_ui_checkpoint, NULL);
+ 	if (call == NULL) {
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -4561,6 +4561,99 @@
+ 	kfree_type(struct fd_vn_data, fvdata);
+ }
+ 
++#if defined(__arm64__)
++enum ktm_lockdown_open_phase {
++	KTM_OPEN_ENTERED = 1,
++	KTM_OPEN_AUTH,
++	KTM_OPEN_AUTHORIZED,
++	KTM_OPEN_POLICY,
++	KTM_OPEN_ADVLOCK,
++	KTM_OPEN_LOCK_RETURNED,
++	KTM_OPEN_RETURNED,
++};
++
++static LCK_GRP_DECLARE(ktm_lockdown_open_group, "lockdownd open checkpoint");
++static LCK_MTX_DECLARE(ktm_lockdown_open_lock, &ktm_lockdown_open_group);
++static unsigned ktm_lockdown_open_enabled;
++static struct {
++	uint64_t tid;
++	unsigned flags;
++	enum ktm_lockdown_open_phase phase;
++	int error;
++	int path_error;
++	char path[128];
++} ktm_lockdown_open_state;
++
++void ktm_lockdown_open_enable(void);
++void ktm_lockdown_open_report(char *, size_t);
++
++void
++ktm_lockdown_open_enable(void)
++{
++	os_atomic_store(&ktm_lockdown_open_enabled, 1, relaxed);
++}
++
++static bool
++ktm_lockdown_open_begin(const struct open_nocancel_args *uap)
++{
++	if (!os_atomic_load(&ktm_lockdown_open_enabled, relaxed) || !(uap->flags & O_EXLOCK)) {
++		return false;
++	}
++	char name[16];
++	proc_selfname(name, sizeof(name));
++	if (strcmp(name, "lockdownd") != 0) {
++		return false;
++	}
++	char path[sizeof(ktm_lockdown_open_state.path)] = {};
++	size_t copied;
++	int error = copyinstr(uap->path, path, sizeof(path), &copied);
++	lck_mtx_lock(&ktm_lockdown_open_lock);
++	bool available = !ktm_lockdown_open_state.tid ||
++	    ktm_lockdown_open_state.phase == KTM_OPEN_RETURNED;
++	if (available) {
++		ktm_lockdown_open_state.tid = thread_tid(current_thread());
++		ktm_lockdown_open_state.flags = uap->flags;
++		ktm_lockdown_open_state.phase = KTM_OPEN_ENTERED;
++		ktm_lockdown_open_state.error = 0;
++		ktm_lockdown_open_state.path_error = error;
++		if (!error) {
++			memcpy(ktm_lockdown_open_state.path, path, sizeof(path));
++		} else {
++			ktm_lockdown_open_state.path[0] = '\0';
++		}
++	}
++	lck_mtx_unlock(&ktm_lockdown_open_lock);
++	return available;
++}
++
++static void
++ktm_lockdown_open_stage(enum ktm_lockdown_open_phase phase, int error)
++{
++	if (!os_atomic_load(&ktm_lockdown_open_enabled, relaxed)) {
++		return;
++	}
++	const uint64_t tid = thread_tid(current_thread());
++	lck_mtx_lock(&ktm_lockdown_open_lock);
++	if (ktm_lockdown_open_state.tid == tid &&
++	    ktm_lockdown_open_state.phase != KTM_OPEN_RETURNED) {
++		ktm_lockdown_open_state.phase = phase;
++		ktm_lockdown_open_state.error = error;
++	}
++	lck_mtx_unlock(&ktm_lockdown_open_lock);
++}
++
++void
++ktm_lockdown_open_report(char *line, size_t capacity)
++{
++	lck_mtx_lock(&ktm_lockdown_open_lock);
++	(void)snprintf(line, capacity, "phase=%u flags=%x error=%d patherr=%d tid=%llu\n%s",
++	    ktm_lockdown_open_state.phase, ktm_lockdown_open_state.flags,
++	    ktm_lockdown_open_state.error, ktm_lockdown_open_state.path_error,
++	    (unsigned long long)ktm_lockdown_open_state.tid, ktm_lockdown_open_state.path);
++	lck_mtx_unlock(&ktm_lockdown_open_lock);
++}
++#endif
++
+ /*
+  * Check permissions, allocate an open file structure,
+  * and call the device open routine if any.
+@@ -4640,6 +4733,11 @@
+ 		}
+ 	}
+ 
++#if defined(__arm64__)
++	if (oflags & O_EXLOCK) {
++		ktm_lockdown_open_stage(KTM_OPEN_AUTH, 0);
++	}
++#endif
+ 	if ((error = vn_open_auth(ndp, &flags, vap, authvp))) {
+ 		if (authvp != NULLVP) {
+ 			vnode_put(authvp);
+@@ -4661,6 +4759,11 @@
+ 		vnode_put(authvp);
+ 	}
+ 
++#if defined(__arm64__)
++	if (oflags & O_EXLOCK) {
++		ktm_lockdown_open_stage(KTM_OPEN_AUTHORIZED, 0);
++	}
++#endif
+ 	uu->uu_dupfd = 0;
+ 	vp = ndp->ni_vp;
+ 
+@@ -4698,13 +4801,29 @@
+ 			type |= F_WAIT;
+ 		}
+ #if CONFIG_MACF
++#if defined(__arm64__)
++		if (oflags & O_EXLOCK) {
++			ktm_lockdown_open_stage(KTM_OPEN_POLICY, 0);
++		}
++#endif
+ 		error = mac_file_check_lock(vfs_context_ucred(ctx), fp->fp_glob,
+ 		    F_SETLK, &lf);
+ 		if (error) {
+ 			goto bad;
+ 		}
+ #endif
+-		if ((error = VNOP_ADVLOCK(vp, (caddr_t)fp->fp_glob, F_SETLK, &lf, type, ctx, NULL))) {
++#if defined(__arm64__)
++		if (oflags & O_EXLOCK) {
++			ktm_lockdown_open_stage(KTM_OPEN_ADVLOCK, 0);
++		}
++#endif
++		error = VNOP_ADVLOCK(vp, (caddr_t)fp->fp_glob, F_SETLK, &lf, type, ctx, NULL);
++#if defined(__arm64__)
++		if (oflags & O_EXLOCK) {
++			ktm_lockdown_open_stage(KTM_OPEN_LOCK_RETURNED, error);
++		}
++#endif
++		if (error) {
+ 			goto bad;
+ 		}
+ 		fp->fp_glob->fg_flag |= FWASLOCKED;
+@@ -5132,8 +5251,17 @@
+ open_nocancel(__unused proc_t p, struct open_nocancel_args *uap,
+     int32_t *retval)
+ {
+-	return openat_internal(vfs_context_current(), uap->path, uap->flags,
+-	           uap->mode, AT_FDCWD, UIO_USERSPACE, retval);
++#if defined(__arm64__)
++	const bool tracked = ktm_lockdown_open_begin(uap);
++#endif
++	int error = openat_internal(vfs_context_current(), uap->path, uap->flags,
++	    uap->mode, AT_FDCWD, UIO_USERSPACE, retval);
++#if defined(__arm64__)
++	if (tracked) {
++		ktm_lockdown_open_stage(KTM_OPEN_RETURNED, error);
++	}
++#endif
++	return error;
+ }
+ 
+ int

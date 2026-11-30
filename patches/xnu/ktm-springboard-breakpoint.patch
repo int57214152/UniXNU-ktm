@@ -1,0 +1,68 @@
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -1231,6 +1231,65 @@
+ 	mach_msg_type_number_t     numcodes  = 2;
+ 
+ 	boot_progress_user_breakpoint(state, esr);
++#if defined(XNU_KTM_PID1_CHECKPOINT) && XNU_KTM_PID1_CHECKPOINT
++	extern boolean_t PE_parse_boot_argn(const char *, void *, int);
++	extern void proc_selfname(char *, int);
++	unsigned capture = 0;
++	if (is_saved_state64(state) && PSR64_IS_USER(get_saved_state_cpsr(state)) &&
++	    PE_parse_boot_argn("ktm-springboard-breakpoint", &capture, sizeof(capture)) &&
++	    (capture == 1 || capture == 2)) {
++		char name[32] = {};
++		proc_selfname(name, sizeof(name));
++		if (__builtin_strcmp(name, "SpringBoard") == 0) {
++#if defined(XNU_NATIVE_LEGACY_DISPLAY) && XNU_NATIVE_LEGACY_DISPLAY
++			extern volatile int native_mobile_graphics_load_status;
++			extern volatile uint32_t native_legacy_stage;
++			extern volatile uint32_t native_legacy_retired_frames;
++			const uint64_t pc = get_saved_state_pc(state);
++			const uint64_t slide = current_task()->task_shared_region_slide;
++			/* 21H461 arm64 FrontBoardServices BRK and BaseBoard __crash_info. */
++			if (capture == 2 && ESR_EC(esr) == ESR_EC_BRK_AARCH64 &&
++			    ISS_BRK_COMMENT(esr) == 0 && slide != UINT32_MAX &&
++			    pc == 0x19f3d0744ULL + slide && ml_get_interrupts_enabled()) {
++				extern int copyinstr(user_addr_t, char *, vm_size_t, vm_size_t *);
++				struct {
++					uint64_t version;
++					user_addr_t message;
++				} annotation;
++				char message[192] = {};
++				vm_size_t copied = 0;
++				int error = copyin((user_addr_t)(0x1ed9f0ca8ULL + slide),
++				    &annotation, sizeof(annotation));
++				if (error == 0) {
++					error = annotation.version == 5 && annotation.message != 0 ?
++					    copyinstr(annotation.message, message, sizeof(message), &copied) : ENOENT;
++				}
++				if (error != 0 && error != ENAMETOOLONG) {
++					message[0] = '\0';
++				}
++				message[sizeof(message) - 1] = '\0';
++				for (char *ch = message; *ch != '\0'; ++ch) {
++					if ((unsigned char)*ch < ' ' || (unsigned char)*ch > '~') {
++						*ch = '?';
++					}
++				}
++				panic("KTM FBS copy=%d %s\npc=%llx slide=%llx gop=%u gfx=%d frames=%u",
++				    error, message, (unsigned long long)pc, (unsigned long long)slide,
++				    native_legacy_stage, native_mobile_graphics_load_status,
++				    native_legacy_retired_frames);
++			}
++			panic("KTM SpringBoard BRK pc=%llx lr=%llx esr=%x slide=%x gop=%u gfx=%d frames=%u",
++			    (unsigned long long)get_saved_state_pc(state), (unsigned long long)get_saved_state_lr(state),
++			    esr, current_task()->task_shared_region_slide, native_legacy_stage,
++			    native_mobile_graphics_load_status, native_legacy_retired_frames);
++#else
++			panic("KTM SpringBoard BRK pc=%llx lr=%llx esr=%x slide=%x",
++			    (unsigned long long)get_saved_state_pc(state), (unsigned long long)get_saved_state_lr(state),
++			    esr, current_task()->task_shared_region_slide);
++#endif
++		}
++	}
++#endif
+ #if __has_feature(ptrauth_calls)
+ 	if (ESR_EC(esr) == ESR_EC_BRK_AARCH64 &&
+ 	    brk_comment_is_ptrauth(ISS_BRK_COMMENT(esr))) {

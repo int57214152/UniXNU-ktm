@@ -1,0 +1,30 @@
+/dts-v1/;
+/include/ "sm8750.dtsi"
+
+// Evidence: docs/hardware-summary.json; runtime DTB SHA256
+// 72669b1ca6c599c1e052fb4ad26720e2052f225fe26dd5042f5af73f5e8d10b3.
+// HOST-ONLY CANDIDATE: this observed 5 GiB RAM tuple is not yet validated
+// against a ktm Mu-Silicium GetMemoryMap(). Keep board.example = true.
+/ {
+    model = "OnePlus Ace 6 PLQ110";
+    compatible = "oneplus,ktm", "oneplus,plq110", "qcom,sm8750";
+
+    memory@8c0000000 {
+        device_type = "memory";
+        reg = <0x8 0xc0000000 0x1 0x40000000>;
+    };
+
+    reserved-memory {
+        #address-cells = <2>;
+        #size-cells = <2>;
+        ranges;
+        framebuffer@fc800000 {
+            reg = <0 0xfc800000 0 0x02b00000>;
+            no-map;
+        };
+    };
+};
+
+// Begin with the observed boot CPU; SMP requires a separate platform review.
+&cpu0 { status = "okay"; enable-method = "psci"; };
+// Storage, GPU and other peripherals retain the shared DTSI's disabled state.

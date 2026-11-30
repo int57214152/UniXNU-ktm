@@ -1,0 +1,56 @@
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -1375,26 +1375,40 @@
+ 			ktm_ui_user_stack(tracked[1].pid, deep, sizeof(deep), 7, 0);
+ 			unsigned usb = 0;
+ 			PE_parse_boot_argn("ktm-netui-usb", &usb, sizeof(usb));
+-			char checkpoint[1024];
++			char checkpoint[1856];
+ 			int length = snprintf(checkpoint, sizeof(checkpoint),
+ 			    "KTM NETUI load=%x loadphase=%u net=%x busy=%u ld=%d SB=%d BB=%d Setup=%d retired=%u\n%s\nSB %s",
+ 			    load, loadphase, events, busy, tracked[7].pid, tracked[1].pid,
+ 			    tracked[2].pid, tracked[3].pid, native_legacy_retired_frames, wait, deep);
+-			if (usb == 2 && length > 0 && (size_t)length < sizeof(checkpoint)) {
++			if (usb >= 2 && length > 0 && (size_t)length < sizeof(checkpoint)) {
+ 				extern void ktm_chronod_exit_report(char *, size_t);
+ 				char lifecycle[96];
+-				char main[148] = {};
++				char main[320] = {};
+ 				char worker[148] = {};
+ 				const pid_t chronod = tracked[8].pid;
+ 				const pid_t sampled = chronod ? chronod : tracked[0].pid;
+ 				ktm_chronod_exit_report(lifecycle, sizeof(lifecycle));
+-				ktm_ui_user_stack(sampled, main, sizeof(main), 0, 0);
++				ktm_ui_user_stack(sampled, main, sizeof(main), usb == 3 ? 1 : 0, 0);
+ 				ktm_ui_user_stack(sampled, worker, sizeof(worker), 0, 1);
+ 				const int added = snprintf(checkpoint + length, sizeof(checkpoint) - (size_t)length,
+ 				    "\nCD pid=%d lsd=%d rb=%d %s\nC0 %d %s\nC1 %d %s",
+ 				    chronod, tracked[5].pid, tracked[6].pid, lifecycle, sampled, main, sampled, worker);
+ 				if (added > 0) {
+ 					length += added;
++				}
++				if (usb == 3) {
++					for (unsigned thread_index = 2; thread_index < 5; thread_index++) {
++						if (length <= 0 || (size_t)length >= sizeof(checkpoint)) {
++							break;
++						}
++						ktm_ui_user_stack(sampled, worker, sizeof(worker), 0, thread_index);
++						const int extra = snprintf(checkpoint + length, sizeof(checkpoint) - (size_t)length,
++						    "\nC%u %d %s", thread_index, sampled, worker);
++						if (extra <= 0) {
++							break;
++						}
++						length += extra;
++					}
+ 				}
+ 			}
+ 			if (usb && length > 0 && (size_t)length < sizeof(checkpoint)) {
+@@ -1571,7 +1585,7 @@
+ 		}
+ 	}
+ 	unsigned usb = 0;
+-	if (PE_parse_boot_argn("ktm-netui-usb", &usb, sizeof(usb)) && usb == 2) {
++	if (PE_parse_boot_argn("ktm-netui-usb", &usb, sizeof(usb)) && usb >= 2) {
+ 		extern void ktm_chronod_exit_enable(void);
+ 		ktm_chronod_exit_enable();
+ 	}

@@ -1,0 +1,25 @@
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -1461,14 +1461,20 @@
+ 					}
+ 				}
+ 			}
++			int ui_continue = 0;
++			PE_parse_boot_argn("ktm-ui-continue", &ui_continue, sizeof(ui_continue));
+ 			if (usb && length > 0 && (size_t)length < sizeof(checkpoint)) {
+ 				void (*export_snapshot)(const char *) = __atomic_load_n(&ktm_ui_usb_export, __ATOMIC_ACQUIRE);
+ 				if (export_snapshot) {
+ 					export_snapshot(checkpoint);
+ 				}
+-				panic("%s\nUSB: exporter unavailable", checkpoint);
++				if (!ui_continue) {
++					panic("%s\nUSB: exporter unavailable", checkpoint);
++				}
+ 			}
+-			panic("%s", checkpoint);
++			if (!ui_continue) {
++				panic("%s", checkpoint);
++			}
+ 		}
+ 		char lock[88];
+ 		char journal[120];

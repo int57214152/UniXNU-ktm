@@ -1,0 +1,5 @@
+# Local-only inputs; no vendor binaries are redistributed here.
+# Current-device backups are outside the repository under ../inputs/ktm/.
+# Each backup manifest records partition, size, source build and matching SHA256.
+# Required before firmware assembly: selected B-slot UEFI DXE/RAW inputs,
+# matched firmware DTB, and an audited ktm memory/initialization configuration.

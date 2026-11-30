@@ -1,0 +1,16 @@
+/local.toml
+/build/
+/out/
+/.cache/
+__pycache__/
+*.pyc
+.DS_Store
+# personal media is never committed
+*.jpg
+*.jpeg
+*.heic
+*.png
+*.webp
+*.gif
+*.mp4
+*.mov

@@ -1,0 +1,191 @@
+--- a/osfmk/ipc/mach_msg.c
++++ b/osfmk/ipc/mach_msg.c
+@@ -119,27 +119,31 @@
+ 
+ static LCK_GRP_DECLARE(ktm_schelper_trace_group, "SCHelper trace");
+ static LCK_MTX_DECLARE(ktm_schelper_trace_lock, &ktm_schelper_trace_group);
+-static unsigned ktm_schelper_trace_enabled;
++static unsigned ktm_schelper_trace_mode;
++static unsigned ktm_schelper_lock_sender;
+ static unsigned ktm_schelper_trace_next;
+ static unsigned ktm_schelper_trace_count;
+ static struct ktm_schelper_event {
+ 	mach_msg_id_t id;
+ 	unsigned sender;
++	int command;
+ } ktm_schelper_trace[4];
+ 
+-void ktm_schelper_trace_enable(void);
+-void ktm_schelper_trace_report(char *, size_t);
++void ktm_schelper_trace_enable(unsigned);
++unsigned ktm_schelper_trace_report(char *, size_t);
++bool ktm_schelper_trace_receiver(unsigned);
++void ktm_schelper_trace_preferences(unsigned, int);
+ 
+ void
+-ktm_schelper_trace_enable(void)
+-{
+-	os_atomic_store(&ktm_schelper_trace_enabled, 1, relaxed);
+-}
+-
+-static bool
+-ktm_schelper_trace_receiver(void)
+-{
+-	if (!os_atomic_load(&ktm_schelper_trace_enabled, relaxed)) {
++ktm_schelper_trace_enable(unsigned mode)
++{
++	os_atomic_store(&ktm_schelper_trace_mode, mode, relaxed);
++}
++
++bool
++ktm_schelper_trace_receiver(unsigned mode)
++{
++	if (os_atomic_load(&ktm_schelper_trace_mode, relaxed) != mode) {
+ 		return false;
+ 	}
+ 	extern void proc_selfname(char *, int);
+@@ -153,6 +157,9 @@
+ {
+ 	lck_mtx_lock(&ktm_schelper_trace_lock);
+ 	ktm_schelper_trace[ktm_schelper_trace_next] = event;
++	if (event.command == 102 || event.command == 103) {
++		ktm_schelper_lock_sender = event.sender;
++	}
+ 	ktm_schelper_trace_next = (ktm_schelper_trace_next + 1) % 4;
+ 	if (ktm_schelper_trace_count < 4) {
+ 		ktm_schelper_trace_count++;
+@@ -161,26 +168,38 @@
+ }
+ 
+ void
++ktm_schelper_trace_preferences(unsigned sender, int command)
++{
++	ktm_schelper_trace_delivery((struct ktm_schelper_event){
++		.id = 22001, .sender = sender, .command = command,
++	});
++}
++
++unsigned
+ ktm_schelper_trace_report(char *line, size_t capacity)
+ {
+ 	struct ktm_schelper_event events[4] = {};
+ 	lck_mtx_lock(&ktm_schelper_trace_lock);
+ 	const unsigned count = ktm_schelper_trace_count;
++	const unsigned lock_sender = ktm_schelper_lock_sender;
+ 	unsigned index = (ktm_schelper_trace_next + 4 - count) % 4;
+ 	for (unsigned i = 0; i < count; i++) {
+ 		events[i] = ktm_schelper_trace[index];
+ 		index = (index + 1) % 4;
+ 	}
+ 	lck_mtx_unlock(&ktm_schelper_trace_lock);
+-	int used = snprintf(line, capacity, "rx=%u", count);
++	const bool preferences = os_atomic_load(&ktm_schelper_trace_mode, relaxed) == 7;
++	int used = preferences ? snprintf(line, capacity, "prefs=%u locksrc=%u", count, lock_sender) :
++	    snprintf(line, capacity, "rx=%u", count);
+ 	for (unsigned i = 0; i < count && used >= 0 && (size_t)used < capacity; i++) {
+ 		int length = snprintf(line + used, capacity - (size_t)used,
+-		    " %u/%d", events[i].sender, events[i].id);
++		    " %u/%d", events[i].sender, preferences ? events[i].command : events[i].id);
+ 		if (length < 0) {
+ 			break;
+ 		}
+ 		used += length;
+ 	}
++	return lock_sender;
+ }
+ #endif
+ 
+@@ -418,8 +437,8 @@
+ 	ipc_voucher_receive_postprocessing(kmsg, options);
+ 
+ #if defined(__arm64__)
+-	const bool trace_schelper = ktm_schelper_trace_receiver();
+-	struct ktm_schelper_event event;
++	const bool trace_schelper = ktm_schelper_trace_receiver(6);
++	struct ktm_schelper_event event = { .command = -1 };
+ 	if (trace_schelper) {
+ 		event.id = ikm_header(kmsg)->msgh_id;
+ 		event.sender = ipc_kmsg_get_trailer(kmsg)->msgh_audit.val[5];
+--- a/osfmk/ipc/ipc_kmsg.c
++++ b/osfmk/ipc/ipc_kmsg.c
+@@ -4935,6 +4935,34 @@
+ 		goto out;
+ 	}
+ 
++#if defined(__arm64__)
++	{
++		extern bool ktm_schelper_trace_receiver(unsigned);
++		extern void ktm_schelper_trace_preferences(unsigned, int);
++		/* The original 21H461 preferences MIG command is at this user message offset. */
++		const mach_msg_size_t command_offset = 0x44;
++		const mach_msg_user_header_t *uhdr = (const mach_msg_user_header_t *)dctx.dctx_uhdr;
++		if (mr == MACH_MSG_SUCCESS && dctx.dctx_isU64 && dctx.dctx_trailer &&
++		    dctx.dctx_uhdr_size >= sizeof(*uhdr) &&
++		    msgr->msgr_msg_size >= command_offset + sizeof(int) &&
++		    uhdr->msgh_id == 22001 && (uhdr->msgh_bits & MACH_MSGH_BITS_COMPLEX) &&
++		    ktm_schelper_trace_receiver(7)) {
++			int command = -1;
++			if (dctx.dctx_uhdr_size >= command_offset + sizeof(command)) {
++				memcpy(&command, dctx.dctx_uhdr + command_offset, sizeof(command));
++			} else if (dctx.dctx_udata && command_offset >= dctx.dctx_uhdr_size) {
++				mach_msg_size_t offset = command_offset - dctx.dctx_uhdr_size;
++				if (dctx.dctx_udata_size >= offset + sizeof(command)) {
++					memcpy(&command, dctx.dctx_udata + offset, sizeof(command));
++				}
++			}
++			if (command >= 100 && command <= 108) {
++				ktm_schelper_trace_preferences(dctx.dctx_trailer->msgh_audit.val[5], command);
++			}
++		}
++	}
++#endif
++
+ out:
+ 	if (mr == MACH_RCV_INVALID_DATA) {
+ 		msgr->msgr_msg_size     = 0;
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -1350,9 +1350,24 @@
+ 	char backboard[148] = {};
+ 	unsigned sample = 0;
+ 	PE_parse_boot_argn("ktm-ui-backtrace", &sample, sizeof(sample));
++	if (sample == 7) {
++		extern pid_t ktm_lockdown_advlock_report(char *, size_t);
++		extern unsigned ktm_schelper_trace_report(char *, size_t);
++		char lock[88];
++		char messages[104];
++		char third[148] = {};
++		char client_main[148] = {};
++		const pid_t holder = ktm_lockdown_advlock_report(lock, sizeof(lock));
++		const unsigned sender = ktm_schelper_trace_report(messages, sizeof(messages));
++		ktm_ui_user_stack(holder, third, sizeof(third), 0, 2);
++		ktm_ui_user_stack(sender <= INT32_MAX ? (pid_t)sender : 0, client_main, sizeof(client_main), 0, 0);
++		panic("KTM SCPREFS ld=%d pd=%d SB=%d retired=%u\n%s\n%s\nH2 %s\nC0 %s",
++		    tracked[7].pid, tracked[4].pid, tracked[1].pid, native_legacy_retired_frames,
++		    lock, messages, third, client_main);
++	}
+ 	if (sample == 6) {
+ 		extern pid_t ktm_lockdown_advlock_report(char *, size_t);
+-		extern void ktm_schelper_trace_report(char *, size_t);
++		extern unsigned ktm_schelper_trace_report(char *, size_t);
+ 		char lock[88];
+ 		char messages[84];
+ 		char holder_main[148] = {};
+@@ -1435,13 +1450,13 @@
+ 	}
+ 	unsigned sample = 0;
+ 	if (PE_parse_boot_argn("ktm-ui-backtrace", &sample, sizeof(sample))) {
+-		if (sample == 5 || sample == 6) {
++		if (sample == 5 || sample == 6 || sample == 7) {
+ 			extern void ktm_lockdown_open_enable(void);
+ 			ktm_lockdown_open_enable();
+ 		}
+-		if (sample == 6) {
+-			extern void ktm_schelper_trace_enable(void);
+-			ktm_schelper_trace_enable();
++		if (sample == 6 || sample == 7) {
++			extern void ktm_schelper_trace_enable(unsigned);
++			ktm_schelper_trace_enable(sample);
+ 		}
+ 	}
+ 	thread_call_t call = thread_call_allocate(ktm_ui_checkpoint, NULL);

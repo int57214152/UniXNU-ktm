@@ -1,0 +1,93 @@
+--- a/NativeRamBlock.cpp
++++ b/NativeRamBlock.cpp
+@@ -59,6 +59,7 @@
+   SeedDisk big = {};
+   bool isBig = false;
+   uint8_t seedHash[32] = {};
++#ifndef NATIVE_RAM_BLOCK_VOLATILE_ONLY
+   persist::Overlay overlay;
+   uint8_t *overlayBits = nullptr, *stage = nullptr;   // stage: kStagePages pages, one write or read run
+   static constexpr uint32_t kStagePages = 32;
+@@ -72,7 +73,9 @@
+     bool sync() { return native_ufs_store_sync(); }
+   };
+   void persistFailed() { overlay.active = false; native_data_persist_state = 5; __atomic_fetch_add(&native_data_persist_errors, 1, __ATOMIC_RELAXED); }
++#endif
+ public:
++#ifndef NATIVE_RAM_BLOCK_VOLATILE_ONLY
+   // Called once, before the Data volume is mounted (native_ram_block_volume_seed): open the store window, put the pages that
+   // earlier boots changed back into the sparse disk, and from then on write changed pages through. The seed identity
+   // (seedHash) is not affected. Any refusal or error leaves the disk volatile, exactly as without persistence.
+@@ -154,6 +157,7 @@
+     IOLockUnlock(gate);
+   }
+ 
++#endif
+   bool available() const { return online && (memory || sparse.pages || isBig) && capacity; }
+   bool seedInfo(uint64_t *base,uint64_t *bytes,uint8_t hash[32]) {
+     if(!gate || !base || !bytes || !hash)return false;
+@@ -215,6 +219,9 @@
+   uint64_t logical=bytes;
+   if(packedInput){
+     if(!ramPackedLayout(memory,bytes,&logical))return false;
++#ifdef NATIVE_RAM_BLOCK_VOLATILE_ONLY
++    if(logical>0x80000000ULL)return false;
++#endif
+     struct ImportOps {uint8_t *allocate(){return static_cast<uint8_t *>(IOMallocZero(4096));}} ops;
+     if(logical>0x80000000ULL){
+       uint64_t nonzero=0;
+@@ -266,6 +273,7 @@
+   IOLockLock(gate);
+   if (!online) { IOLockUnlock(gate); return kIOReturnNotReady; }
+   uint64_t actual;bool noMemory=false;
++#ifndef NATIVE_RAM_BLOCK_VOLATILE_ONLY
+   if(isBig && !direct) {
+     // Before the store is attached (APFS probes the disk for its volume UUID long before the kernel asks for the Data volume, which is what
+     // attaches the store) a disk this size is read from its seed alone; it has no volatile mode, so writes wait.
+@@ -292,6 +300,7 @@
+     }
+     IOLockUnlock(gate);return kIOReturnNotReady;
+   }
++#endif
+   if(sparse.pages||isBig){
+     struct Operations {
+       IOMemoryDescriptor *buffer;
+@@ -300,6 +309,7 @@
+       uint64_t copy(uint64_t at,const void *p,uint64_t n){return buffer->writeBytes(at,p,n);}
+     } ops={buffer};
+     bool write=buffer->getDirection()==kIODirectionOut;
++#ifndef NATIVE_RAM_BLOCK_VOLATILE_ONLY
+     if(direct){
+       struct BufferOps {
+         IOMemoryDescriptor *buffer;
+@@ -331,6 +341,9 @@
+         i+=n;
+       }
+     }
++#else
++    actual=ramSparseIO(sparse,write,block*512,bytes,ops,noMemory);
++#endif
+     if(write)__atomic_fetch_add(&native_ram_block_writes,1,__ATOMIC_RELAXED);
+     else __atomic_fetch_add(&native_ram_block_reads,1,__ATOMIC_RELAXED);
+     native_ram_block_resident_bytes=isBig?big.resident:sparse.resident;
+@@ -356,8 +369,10 @@
+ 
+ void NativeRamBlock::free()
+ {
++#ifndef NATIVE_RAM_BLOCK_VOLATILE_ONLY
+   if (overlayBits) { IOFree(overlayBits, persist::bitmapBlocks(sparse.bytes / 4096) * persist::kBlock); overlayBits = nullptr; }
+   if (stage) { IOFree(stage, kStagePages * persist::kBlock); stage = nullptr; }
++#endif
+   if (isBig) {
+     for (uint64_t k = 0; k < big.count; ++k) IOFree(big.page[k], 4096);
+     if (big.index) IOFree(big.index, (big.capacity ? big.capacity : 1) * sizeof(uint64_t));
+@@ -411,7 +426,9 @@
+     for (IOService *provider = media; provider && depth++ < 64; provider = provider->getProvider()) {
+       NativeRamBlock *ram = OSDynamicCast(NativeRamBlock, provider);
+       if (!ram) continue;
++#ifndef NATIVE_RAM_BLOCK_VOLATILE_ONLY
+       ram->attachStore();
++#endif
+       if (!ram->seedInfo(&base,&bytes,hash)) continue;
+       candidate = static_cast<dev_t>(makedev(mjr->unsigned32BitValue(), mnr->unsigned32BitValue()));
+       snprintf(candidatePath, sizeof(candidatePath), "/dev/%s", name->getCStringNoCopy());

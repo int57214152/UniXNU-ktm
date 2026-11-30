@@ -1,0 +1,610 @@
+--- a/osfmk/ipc/Makefile
++++ b/osfmk/ipc/Makefile
+@@ -7,7 +7,8 @@
+ DATAFILES =
+ 
+ EXPORT_ONLY_FILES =	\
+-	ipc_types.h
++	ipc_types.h	\
++	ktm_schelper_trace.h
+ 
+ EXPORT_PRIVATE_FILES =	\
+ 	ipc_port.h	\
+--- /dev/null
++++ b/osfmk/ipc/ktm_schelper_trace.h
+@@ -0,0 +1,30 @@
++#ifndef _IPC_KTM_SCHELPER_TRACE_H_
++#define _IPC_KTM_SCHELPER_TRACE_H_
++
++#include <mach/message.h>
++#include <stdint.h>
++
++#define KTM_SCHELPER_LIFECYCLE_MODE 8
++#define KTM_SCHELPER_PREFS_REQUEST 22001
++#define KTM_SCHELPER_PREFS_REPLY 22101
++
++struct ktm_schelper_lock_id {
++	uintptr_t vnode;
++	uintptr_t file;
++	uint32_t generation;
++};
++
++enum ktm_schelper_lock_event {
++	KTM_SC_LOCK_SET,
++	KTM_SC_LOCK_CLEAR,
++	KTM_SC_LOCK_REMOVED,
++};
++
++bool ktm_schelper_trace_receiver(unsigned);
++void ktm_schelper_trace_preferences(unsigned, int);
++void ktm_schelper_trace_request(unsigned, int, mach_port_name_t, mach_port_name_t);
++void ktm_schelper_trace_file_event(struct ktm_schelper_lock_id, enum ktm_schelper_lock_event, int);
++void ktm_schelper_trace_lifecycle(struct ktm_schelper_lock_id, int, char *, size_t);
++int ktm_lockdown_advlock_report(char *, size_t, struct ktm_schelper_lock_id *);
++
++#endif /* _IPC_KTM_SCHELPER_TRACE_H_ */
+--- a/osfmk/ipc/mach_msg.c
++++ b/osfmk/ipc/mach_msg.c
+@@ -116,6 +116,7 @@
+ 
+ #if defined(__arm64__)
+ #include <os/atomic_private.h>
++#include <ipc/ktm_schelper_trace.h>
+ 
+ static LCK_GRP_DECLARE(ktm_schelper_trace_group, "SCHelper trace");
+ static LCK_MTX_DECLARE(ktm_schelper_trace_lock, &ktm_schelper_trace_group);
+@@ -131,8 +132,6 @@
+ 
+ void ktm_schelper_trace_enable(unsigned);
+ unsigned ktm_schelper_trace_report(char *, size_t);
+-bool ktm_schelper_trace_receiver(unsigned);
+-void ktm_schelper_trace_preferences(unsigned, int);
+ 
+ void
+ ktm_schelper_trace_enable(unsigned mode)
+@@ -201,6 +200,167 @@
+ 	}
+ 	return lock_sender;
+ }
++
++/*
++ * Trace only the lock-related exchanges for the unmodified 21H461 helper.
++ * Receive and send port names are both in the helper's IPC space. File
++ * identities stay in the kernel and are used only for equality checks.
++ */
++enum { KTM_SC_JOURNAL_LENGTH = 32 };
++static unsigned ktm_sc_sequence;
++static struct ktm_sc_exchange {
++	unsigned sequence;
++	unsigned client;
++	int server;
++	uint64_t tid;
++	mach_port_name_t session;
++	mach_port_name_t reply;
++	int command;
++	char reply_kind;
++	int reply_status;
++	int send_status;
++	char lock_op;
++	int lock_status;
++	bool removed;
++	struct ktm_schelper_lock_id lock;
++} ktm_sc_journal[KTM_SC_JOURNAL_LENGTH];
++
++void
++ktm_schelper_trace_request(unsigned client, int command, mach_port_name_t session,
++    mach_port_name_t reply)
++{
++	if ((command != 102 && command != 103 && command != 106 && command != 107) ||
++	    !MACH_PORT_VALID(session) || !MACH_PORT_VALID(reply)) {
++		return;
++	}
++	const uint64_t tid = thread_tid(current_thread());
++	extern int proc_selfpid(void);
++	const int server = proc_selfpid();
++	lck_mtx_lock(&ktm_schelper_trace_lock);
++	const unsigned sequence = ++ktm_sc_sequence;
++	ktm_sc_journal[(sequence - 1) % KTM_SC_JOURNAL_LENGTH] = (struct ktm_sc_exchange){
++		.sequence = sequence, .client = client, .server = server, .tid = tid,
++		.session = session, .reply = reply, .command = command,
++	};
++	lck_mtx_unlock(&ktm_schelper_trace_lock);
++}
++
++static void
++ktm_schelper_trace_reply(mach_port_name_t port, char kind, int status, int send_status)
++{
++	extern int proc_selfpid(void);
++	const int server = proc_selfpid();
++	lck_mtx_lock(&ktm_schelper_trace_lock);
++	struct ktm_sc_exchange *match = NULL;
++	for (unsigned i = 0; i < KTM_SC_JOURNAL_LENGTH; i++) {
++		struct ktm_sc_exchange *event = &ktm_sc_journal[i];
++		if (event->server == server && event->reply == port &&
++		    (!match || event->sequence > match->sequence)) {
++			match = event;
++		}
++	}
++	if (match && !match->reply_kind) {
++		match->reply_kind = kind;
++		match->reply_status = status;
++		match->send_status = send_status;
++	}
++	lck_mtx_unlock(&ktm_schelper_trace_lock);
++}
++
++static bool
++ktm_schelper_same_lock(struct ktm_schelper_lock_id a, struct ktm_schelper_lock_id b)
++{
++	return a.file && a.file == b.file && a.vnode == b.vnode && a.generation == b.generation;
++}
++
++void
++ktm_schelper_trace_file_event(struct ktm_schelper_lock_id lock,
++    enum ktm_schelper_lock_event operation, int status)
++{
++	if (os_atomic_load(&ktm_schelper_trace_mode, relaxed) != KTM_SCHELPER_LIFECYCLE_MODE) {
++		return;
++	}
++	const uint64_t tid = thread_tid(current_thread());
++	lck_mtx_lock(&ktm_schelper_trace_lock);
++	struct ktm_sc_exchange *match = NULL;
++	struct ktm_sc_exchange *acquired = NULL;
++	for (unsigned i = 0; i < KTM_SC_JOURNAL_LENGTH; i++) {
++		struct ktm_sc_exchange *event = &ktm_sc_journal[i];
++		if (event->tid == tid && (!match || event->sequence > match->sequence)) {
++			match = event;
++		}
++		if (operation == KTM_SC_LOCK_REMOVED && event->lock_op == 'A' &&
++		    !event->lock_status && ktm_schelper_same_lock(event->lock, lock) &&
++		    (!acquired || event->sequence > acquired->sequence)) {
++			acquired = event;
++		}
++	}
++	if (acquired) {
++		acquired->removed = true;
++	}
++	if (match && !match->reply_kind) {
++		const bool acquire = match->command == 102 || match->command == 103;
++		if (acquire && operation == KTM_SC_LOCK_SET) {
++			match->lock = lock;
++			match->lock_op = 'A';
++			match->lock_status = status;
++			match->removed = false;
++		} else if (!acquire && operation != KTM_SC_LOCK_SET) {
++			match->removed = (ktm_schelper_same_lock(match->lock, lock) && match->removed) ||
++			    operation == KTM_SC_LOCK_REMOVED;
++			match->lock = lock;
++			match->lock_op = 'U';
++			match->lock_status = status;
++		}
++	}
++	lck_mtx_unlock(&ktm_schelper_trace_lock);
++}
++
++void
++ktm_schelper_trace_lifecycle(struct ktm_schelper_lock_id held, int holder,
++    char *line, size_t capacity)
++{
++	struct ktm_sc_exchange recent[3] = {};
++	struct ktm_sc_exchange acquire = {};
++	unsigned total;
++	lck_mtx_lock(&ktm_schelper_trace_lock);
++	total = ktm_sc_sequence;
++	for (unsigned i = 0; i < KTM_SC_JOURNAL_LENGTH; i++) {
++		const struct ktm_sc_exchange *event = &ktm_sc_journal[i];
++		if (event->server == holder && event->lock_op == 'A' && !event->lock_status &&
++		    !event->removed && ktm_schelper_same_lock(event->lock, held) &&
++		    event->sequence > acquire.sequence) {
++			acquire = *event;
++		}
++	}
++	unsigned count = 0;
++	unsigned sequence = total;
++	for (unsigned i = 0; i < KTM_SC_JOURNAL_LENGTH && sequence && count < 3; i++, sequence--) {
++		const struct ktm_sc_exchange *event = &ktm_sc_journal[(sequence - 1) % KTM_SC_JOURNAL_LENGTH];
++		if (event->server == holder && (!acquire.sequence || event->session == acquire.session)) {
++			recent[count++] = *event;
++		}
++	}
++	lck_mtx_unlock(&ktm_schelper_trace_lock);
++
++	int used = snprintf(line, capacity, "rpc=%u held=%u/%u:%x r=%c%d/%d",
++	    total, acquire.sequence, acquire.client, acquire.session,
++	    acquire.reply_kind ?: '-', acquire.reply_status, acquire.send_status);
++	while (count && used >= 0 && (size_t)used < capacity) {
++		const struct ktm_sc_exchange *event = &recent[--count];
++		const int length = snprintf(line + used, capacity - (size_t)used,
++		    "\n%u %u:%x op=%d r=%c%d/%d f=%c%d removed=%u same=%u",
++		    event->sequence, event->client, event->session, event->command,
++		    event->reply_kind ?: '-', event->reply_status, event->send_status,
++		    event->lock_op ?: '-', event->lock_status, event->removed,
++		    ktm_schelper_same_lock(event->lock, held));
++		if (length < 0) {
++			break;
++		}
++		used += length;
++	}
++}
++
+ #endif
+ 
+ #ifndef offsetof
+@@ -831,7 +991,29 @@
+ 		return mr;
+ 	}
+ 
++#if defined(__arm64__)
++	char reply_kind = 0;
++	int reply_status = 0;
++	if (send_uctx->send_header.msgh_id == KTM_SCHELPER_PREFS_REPLY &&
++	    ktm_schelper_trace_receiver(KTM_SCHELPER_LIFECYCLE_MODE)) {
++		const bool complex = send_uctx->send_header.msgh_bits & MACH_MSGH_BITS_COMPLEX;
++		/* NDR then status, following the normalized header and any descriptor. */
++		if (complex && send_uctx->send_msg_size == 60 && send_uctx->send_dsc_count == 1) {
++			reply_kind = 'S'; /* SystemConfiguration result */
++		} else if (!complex && send_uctx->send_msg_size == 36) {
++			reply_kind = 'M'; /* MIG result */
++		}
++		if (reply_kind) {
++			memcpy(&reply_status, (const char *)ikm_udata_from_header(kmsg) + 8, sizeof(reply_status));
++		}
++	}
++#endif
+ 	mr = ipc_kmsg_send(kmsg, options, msg_timeout);
++#if defined(__arm64__)
++	if (reply_kind) {
++		ktm_schelper_trace_reply(send_uctx->send_header.msgh_remote_port, reply_kind, reply_status, mr);
++	}
++#endif
+ 
+ 	if (mr != MACH_MSG_SUCCESS) {
+ 		mr |= mach_msg_receive_pseudo(kmsg, send_uctx, options, space, map);
+--- a/osfmk/ipc/ipc_kmsg.c
++++ b/osfmk/ipc/ipc_kmsg.c
+@@ -103,6 +103,7 @@
+ #include <vm/vm_object.h>
+ #include <vm/vm_kern.h>
+ 
++#include <ipc/ktm_schelper_trace.h>
+ #include <ipc/port.h>
+ #include <ipc/ipc_types.h>
+ #include <ipc/ipc_entry.h>
+@@ -4937,16 +4938,19 @@
+ 
+ #if defined(__arm64__)
+ 	{
+-		extern bool ktm_schelper_trace_receiver(unsigned);
+-		extern void ktm_schelper_trace_preferences(unsigned, int);
+ 		/* The original 21H461 preferences MIG command is at this user message offset. */
+ 		const mach_msg_size_t command_offset = 0x44;
+ 		const mach_msg_user_header_t *uhdr = (const mach_msg_user_header_t *)dctx.dctx_uhdr;
+ 		if (mr == MACH_MSG_SUCCESS && dctx.dctx_isU64 && dctx.dctx_trailer &&
+ 		    dctx.dctx_uhdr_size >= sizeof(*uhdr) &&
+ 		    msgr->msgr_msg_size >= command_offset + sizeof(int) &&
+-		    uhdr->msgh_id == 22001 && (uhdr->msgh_bits & MACH_MSGH_BITS_COMPLEX) &&
+-		    ktm_schelper_trace_receiver(7)) {
++		    uhdr->msgh_id == KTM_SCHELPER_PREFS_REQUEST &&
++		    (uhdr->msgh_bits & MACH_MSGH_BITS_COMPLEX)) {
++			const bool lifecycle = ktm_schelper_trace_receiver(KTM_SCHELPER_LIFECYCLE_MODE);
++			const bool preferences = ktm_schelper_trace_receiver(7);
++			if (!lifecycle && !preferences) {
++				goto out;
++			}
+ 			int command = -1;
+ 			if (dctx.dctx_uhdr_size >= command_offset + sizeof(command)) {
+ 				memcpy(&command, dctx.dctx_uhdr + command_offset, sizeof(command));
+@@ -4957,7 +4961,14 @@
+ 				}
+ 			}
+ 			if (command >= 100 && command <= 108) {
+-				ktm_schelper_trace_preferences(dctx.dctx_trailer->msgh_audit.val[5], command);
++				const unsigned client = dctx.dctx_trailer->msgh_audit.val[5];
++				if (lifecycle && msgr->msgr_msg_size == 80) {
++					ktm_schelper_trace_request(client, command, uhdr->msgh_local_port,
++					    uhdr->msgh_remote_port);
++				}
++				if (preferences) {
++					ktm_schelper_trace_preferences(client, command);
++				}
+ 			}
+ 		}
+ 	}
+--- a/bsd/kern/kern_lockf.c
++++ b/bsd/kern/kern_lockf.c
+@@ -120,7 +120,19 @@
+ KALLOC_TYPE_DEFINE(KT_LOCKF, struct lockf, KT_PRIV_ACCT);
+ 
+ #if defined(__arm64__)
+-extern void ktm_lockdown_advlock_observe(const char *, uintptr_t, pid_t, unsigned);
++#include <ipc/ktm_schelper_trace.h>
++extern void ktm_lockdown_advlock_observe(const char *, struct ktm_schelper_lock_id, pid_t, unsigned);
++
++static void
++ktm_lockdown_lock_event(struct vnode *vp, uintptr_t key, int flags,
++    enum ktm_schelper_lock_event operation, int error)
++{
++	if (flags & (F_FLOCK | F_OFD_LOCK)) {
++		ktm_schelper_trace_file_event((struct ktm_schelper_lock_id){
++			.vnode = (uintptr_t)vp, .file = key, .generation = vp->v_id,
++		}, operation, error);
++	}
++}
+ #endif
+ 
+ #define NOLOCKF (struct lockf *)0
+@@ -215,7 +227,7 @@
+ 	int error;
+ 	struct lockf **head = &vp->v_lockf;
+ #if defined(__arm64__)
+-	ktm_lockdown_advlock_observe("lf-enter", 0, 0, 0);
++	ktm_lockdown_advlock_observe("lf-enter", (struct ktm_schelper_lock_id){}, 0, 0);
+ #endif
+ 
+ 	/* XXX HFS may need a !vnode_isreg(vp) EISDIR error here */
+@@ -328,11 +340,11 @@
+ 	}
+ 
+ #if defined(__arm64__)
+-	ktm_lockdown_advlock_observe("lf-vnode-mutex", 0, 0, 0);
++	ktm_lockdown_advlock_observe("lf-vnode-mutex", (struct ktm_schelper_lock_id){}, 0, 0);
+ #endif
+ 	lck_mtx_lock(&vp->v_lock);      /* protect the lockf list */
+ #if defined(__arm64__)
+-	ktm_lockdown_advlock_observe("lf-scan", 0, 0, 0);
++	ktm_lockdown_advlock_observe("lf-scan", (struct ktm_schelper_lock_id){}, 0, 0);
+ #endif
+ 	/*
+ 	 * Do the requested operation.
+@@ -351,10 +363,16 @@
+ 			lock->lf_owner = current_proc();
+ 		}
+ 		error = lf_setlock(lock, ap->a_timeout);
++#if defined(__arm64__)
++		ktm_lockdown_lock_event(vp, (uintptr_t)ap->a_id, ap->a_flags, KTM_SC_LOCK_SET, error);
++#endif
+ 		break;
+ 
+ 	case F_UNLCK:
+ 		error = lf_clearlock(lock);
++#if defined(__arm64__)
++		ktm_lockdown_lock_event(vp, (uintptr_t)ap->a_id, ap->a_flags, KTM_SC_LOCK_CLEAR, error);
++#endif
+ 		zfree(KT_LOCKF, lock);
+ 		break;
+ 
+@@ -772,8 +790,9 @@
+ 		}
+ #endif /* LOCKF_DEBUGGING */
+ #if defined(__arm64__)
+-		ktm_lockdown_advlock_observe("lf-wait", (uintptr_t)block->lf_id,
+-		    block->lf_owner ? proc_pid(block->lf_owner) : 0, block->lf_flags);
++		ktm_lockdown_advlock_observe("lf-wait", (struct ktm_schelper_lock_id){
++			.vnode = (uintptr_t)vp, .file = (uintptr_t)block->lf_id, .generation = vp->v_id,
++		}, block->lf_owner ? proc_pid(block->lf_owner) : 0, block->lf_flags);
+ #endif
+ 		DTRACE_FSINFO(advlock__wait, vnode_t, vp);
+ 
+@@ -792,7 +811,7 @@
+ 		}
+ 
+ #if defined(__arm64__)
+-		ktm_lockdown_advlock_observe("lf-resumed", 0, 0, 0);
++		ktm_lockdown_advlock_observe("lf-resumed", (struct ktm_schelper_lock_id){}, 0, 0);
+ #endif
+ 		if (error == 0 && (lock->lf_flags & F_ABORT) != 0) {
+ 			error = EBADF;
+@@ -1042,6 +1061,10 @@
+ 
+ 		case OVERLAP_EQUALS_LOCK:
+ 			*prev = overlap->lf_next;
++#if defined(__arm64__)
++			ktm_lockdown_lock_event(overlap->lf_vnode, (uintptr_t)overlap->lf_id,
++			    overlap->lf_flags, KTM_SC_LOCK_REMOVED, 0);
++#endif
+ 			zfree(KT_LOCKF, overlap);
+ 			break;
+ 
+@@ -1064,6 +1087,10 @@
+ 		case OVERLAP_CONTAINED_BY_LOCK:
+ 			*prev = overlap->lf_next;
+ 			lf = overlap->lf_next;
++#if defined(__arm64__)
++			ktm_lockdown_lock_event(overlap->lf_vnode, (uintptr_t)overlap->lf_id,
++			    overlap->lf_flags, KTM_SC_LOCK_REMOVED, 0);
++#endif
+ 			zfree(KT_LOCKF, overlap);
+ 			continue;
+ 
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -71,6 +71,7 @@
+  * Version 2.0.
+  */
+ 
++#include <ipc/ktm_schelper_trace.h>
+ #include <sys/param.h>
+ #include <sys/systm.h>
+ #include <sys/namei.h>
+@@ -4577,7 +4578,7 @@
+ static unsigned ktm_lockdown_open_enabled;
+ static struct ktm_lockdown_lock_observation {
+ 	const char *stage;
+-	uintptr_t holder;
++	struct ktm_schelper_lock_id holder;
+ 	pid_t owner_pid;
+ 	unsigned flags;
+ } ktm_lockdown_lock_state;
+@@ -4592,8 +4593,7 @@
+ 
+ void ktm_lockdown_open_enable(void);
+ void ktm_lockdown_open_report(char *, size_t);
+-void ktm_lockdown_advlock_observe(const char *, uintptr_t, pid_t, unsigned);
+-pid_t ktm_lockdown_advlock_report(char *, size_t);
++void ktm_lockdown_advlock_observe(const char *, struct ktm_schelper_lock_id, pid_t, unsigned);
+ 
+ void
+ ktm_lockdown_open_enable(void)
+@@ -4652,7 +4652,8 @@
+ }
+ 
+ void
+-ktm_lockdown_advlock_observe(const char *stage, uintptr_t holder, pid_t pid, unsigned flags)
++ktm_lockdown_advlock_observe(const char *stage, struct ktm_schelper_lock_id holder,
++    pid_t pid, unsigned flags)
+ {
+ 	if (!os_atomic_load(&ktm_lockdown_open_enabled, relaxed)) {
+ 		return;
+@@ -4686,7 +4687,7 @@
+ 		}
+ 		uintptr_t key = holders->lock.flags & F_OFD_LOCK ?
+ 		    (uintptr_t)ofd_to_id(fp->fp_glob) : (uintptr_t)fp->fp_glob;
+-		if (key == holders->lock.holder) {
++		if (key == holders->lock.holder.file) {
+ 			if (!holders->matches) {
+ 				holders->first_pid = proc_pid(p);
+ 			}
+@@ -4699,7 +4700,7 @@
+ }
+ 
+ pid_t
+-ktm_lockdown_advlock_report(char *line, size_t capacity)
++ktm_lockdown_advlock_report(char *line, size_t capacity, struct ktm_schelper_lock_id *held)
+ {
+ 	struct ktm_lockdown_fd_holders holders = {};
+ 	lck_mtx_lock(&ktm_lockdown_open_lock);
+@@ -4707,7 +4708,7 @@
+ 	holders.lock = ktm_lockdown_lock_state;
+ 	lck_mtx_unlock(&ktm_lockdown_open_lock);
+ 
+-	if (active && holders.lock.holder &&
++	if (active && holders.lock.holder.file &&
+ 	    (holders.lock.flags & (F_FLOCK | F_OFD_LOCK))) {
+ 		proc_iterate(PROC_ALLPROCLIST | PROC_NOWAITTRANS,
+ 		    ktm_lockdown_find_holder, &holders, NULL, NULL);
+@@ -4719,7 +4720,11 @@
+ 	}
+ 	(void)snprintf(line, capacity, "lock=%s active=%u holder=%d %s matches=%u type=%x",
+ 	    holders.lock.stage ?: "none", active, pid, name, holders.matches, holders.lock.flags);
+-	return active && (holders.lock.owner_pid > 0 || holders.matches == 1) ? pid : 0;
++	const bool identifiable = active && (holders.lock.owner_pid > 0 || holders.matches == 1);
++	if (held) {
++		*held = identifiable ? holders.lock.holder : (struct ktm_schelper_lock_id){};
++	}
++	return identifiable ? pid : 0;
+ }
+ 
+ void
+--- a/bsd/vfs/kpi_vfs.c
++++ b/bsd/vfs/kpi_vfs.c
+@@ -77,6 +77,7 @@
+  */
+ 
+ 
++#include <ipc/ktm_schelper_trace.h>
+ #include <sys/param.h>
+ #include <sys/systm.h>
+ #include <sys/proc_internal.h>
+@@ -5650,8 +5651,8 @@
+ 		if ((vp->v_flag & VLOCKLOCAL)) {
+ 			/* Advisory locking done at this layer */
+ #if defined(__arm64__)
+-			extern void ktm_lockdown_advlock_observe(const char *, uintptr_t, pid_t, unsigned);
+-			ktm_lockdown_advlock_observe("vop-local", 0, 0, 0);
++			extern void ktm_lockdown_advlock_observe(const char *, struct ktm_schelper_lock_id, pid_t, unsigned);
++			ktm_lockdown_advlock_observe("vop-local", (struct ktm_schelper_lock_id){}, 0, 0);
+ #endif
+ 			_err = lf_advlock(&a);
+ 		} else if (flags & F_OFD_LOCK) {
+@@ -5663,8 +5664,8 @@
+ 		} else {
+ 			/* Advisory locking done by underlying filesystem */
+ #if defined(__arm64__)
+-			extern void ktm_lockdown_advlock_observe(const char *, uintptr_t, pid_t, unsigned);
+-			ktm_lockdown_advlock_observe("vop-filesystem", 0, 0, 0);
++			extern void ktm_lockdown_advlock_observe(const char *, struct ktm_schelper_lock_id, pid_t, unsigned);
++			ktm_lockdown_advlock_observe("vop-filesystem", (struct ktm_schelper_lock_id){}, 0, 0);
+ #endif
+ 			_err = (*vp->v_op[vnop_advlock_desc.vdesc_offset])(&a);
+ 		}
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -80,6 +80,7 @@
+  * Version 2.0.
+  */
+ 
++#include <ipc/ktm_schelper_trace.h>
+ #include <sys/param.h>
+ #include <sys/filedesc.h>
+ #include <sys/kernel.h>
+@@ -1350,14 +1351,25 @@
+ 	char backboard[148] = {};
+ 	unsigned sample = 0;
+ 	PE_parse_boot_argn("ktm-ui-backtrace", &sample, sizeof(sample));
++	if (sample == KTM_SCHELPER_LIFECYCLE_MODE) {
++		char lock[88];
++		char journal[264];
++		char fourth[148] = {};
++		struct ktm_schelper_lock_id held = {};
++		const pid_t holder = ktm_lockdown_advlock_report(lock, sizeof(lock), &held);
++		ktm_schelper_trace_lifecycle(held, holder, journal, sizeof(journal));
++		ktm_ui_user_stack(holder, fourth, sizeof(fourth), 0, 3);
++		panic("KTM SCLOCK ld=%d pd=%d SB=%d retired=%u\n%s\n%s\nH3 %s",
++		    tracked[7].pid, tracked[4].pid, tracked[1].pid, native_legacy_retired_frames,
++		    lock, journal, fourth);
++	}
+ 	if (sample == 7) {
+-		extern pid_t ktm_lockdown_advlock_report(char *, size_t);
+ 		extern unsigned ktm_schelper_trace_report(char *, size_t);
+ 		char lock[88];
+ 		char messages[104];
+ 		char third[148] = {};
+ 		char client_main[148] = {};
+-		const pid_t holder = ktm_lockdown_advlock_report(lock, sizeof(lock));
++		const pid_t holder = ktm_lockdown_advlock_report(lock, sizeof(lock), NULL);
+ 		const unsigned sender = ktm_schelper_trace_report(messages, sizeof(messages));
+ 		ktm_ui_user_stack(holder, third, sizeof(third), 0, 2);
+ 		ktm_ui_user_stack(sender <= INT32_MAX ? (pid_t)sender : 0, client_main, sizeof(client_main), 0, 0);
+@@ -1366,13 +1378,12 @@
+ 		    lock, messages, third, client_main);
+ 	}
+ 	if (sample == 6) {
+-		extern pid_t ktm_lockdown_advlock_report(char *, size_t);
+ 		extern unsigned ktm_schelper_trace_report(char *, size_t);
+ 		char lock[88];
+ 		char messages[84];
+ 		char holder_main[148] = {};
+ 		char holder_worker[148] = {};
+-		const pid_t holder = ktm_lockdown_advlock_report(lock, sizeof(lock));
++		const pid_t holder = ktm_lockdown_advlock_report(lock, sizeof(lock), NULL);
+ 		ktm_schelper_trace_report(messages, sizeof(messages));
+ 		ktm_ui_user_stack(holder, holder_main, sizeof(holder_main), 0, 0);
+ 		ktm_ui_user_stack(holder, holder_worker, sizeof(holder_worker), 0, 1);
+@@ -1382,12 +1393,11 @@
+ 	}
+ 	if (sample == 5) {
+ 		extern void ktm_lockdown_open_report(char *, size_t);
+-		extern pid_t ktm_lockdown_advlock_report(char *, size_t);
+ 		char io[196];
+ 		char lock[100];
+ 		char server[148] = {};
+ 		ktm_lockdown_open_report(io, sizeof(io));
+-		ktm_lockdown_advlock_report(lock, sizeof(lock));
++		ktm_lockdown_advlock_report(lock, sizeof(lock), NULL);
+ 		ktm_ui_user_stack(tracked[7].pid, server, sizeof(server), 0, 0);
+ 		panic("KTM OPEN ld=%d pd=%d SB=%d retired=%u\n%s\n%s\nL0 %s",
+ 		    tracked[7].pid, tracked[4].pid, tracked[1].pid,
+@@ -1450,11 +1460,11 @@
+ 	}
+ 	unsigned sample = 0;
+ 	if (PE_parse_boot_argn("ktm-ui-backtrace", &sample, sizeof(sample))) {
+-		if (sample == 5 || sample == 6 || sample == 7) {
++		if (sample == 5 || sample == 6 || sample == 7 || sample == KTM_SCHELPER_LIFECYCLE_MODE) {
+ 			extern void ktm_lockdown_open_enable(void);
+ 			ktm_lockdown_open_enable();
+ 		}
+-		if (sample == 6 || sample == 7) {
++		if (sample == 6 || sample == 7 || sample == KTM_SCHELPER_LIFECYCLE_MODE) {
+ 			extern void ktm_schelper_trace_enable(unsigned);
+ 			ktm_schelper_trace_enable(sample);
+ 		}
