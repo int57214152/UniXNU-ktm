@@ -1,8 +1,8 @@
 name: package
 
 # Packaging action for the ktm board (docs/porting/packaging.md). The firmware checkout is
-# this board's UEFI integration; its publication is still pending, see the firmware area of
-# porting.toml. The platform seed comes from the repository secret UNIXNU_UNIQUE_CHIP_ID and
+# this board's UEFI integration, published as int57214152/uefi-ktm on branch ktm. The
+# board DXE and RAW set stays local; see the firmware area of porting.toml. The platform seed comes from the repository secret UNIXNU_UNIQUE_CHIP_ID and
 # is baked into the images, so the run's artifacts belong to one device alone: download
 # them, then delete the run. Run it in a fork of this repository.
 
@@ -38,7 +38,7 @@ jobs:
           submodules: recursive
       - uses: actions/checkout@v4
         with:
-          repository: int57214152/uefi-ktm   # this board's firmware checkout; publication pending
+          repository: int57214152/uefi-ktm   # this board's firmware checkout
           path: uefi-ktm
           submodules: recursive   # the firmware volume builds from the checkout's submodules
       - name: tools
