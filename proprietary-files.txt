@@ -3,3 +3,8 @@
 # Each backup manifest records partition, size, source build and matching SHA256.
 # Required before firmware assembly: selected B-slot UEFI DXE/RAW inputs,
 # matched firmware DTB, and an audited ktm memory/initialization configuration.
+# Board firmware platform: int57214152/uefi-ktm (branch ktm) holds the ktm UEFI
+# platform package, the core entry changes and the diagnostics patches. It is
+# public and contains no vendor binary.
+# Binaries/ktm (the board DXE and RAW driver set) is extracted from this phone's
+# B-slot UEFI firmware and is never committed to the public firmware repository.
