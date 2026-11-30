@@ -48,9 +48,9 @@ personal files are included in this repository or linked from it.
 With UniXNU and the pinned SoC checkout available in WSL:
 
 ```sh
-dtc -I dts -O dtb -i /home/c12d/unixnu-workspace/reference-sm8750/dts \
+dtc -I dts -O dtb -i "$HOME/unixnu-workspace/reference-sm8750/dts" \
   -o /tmp/ktm-hardware.dtb dts/ktm.dts
-python3 /home/c12d/unixnu-workspace/UniXNU/scripts/porting-record.py check --device .
+python3 "$HOME/unixnu-workspace/UniXNU/scripts/porting-record.py" check --device .
 ```
 
 See `porting.toml`, `docs/hardware.md`, and the official guide:
