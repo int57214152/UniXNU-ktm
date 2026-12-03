@@ -1,4 +1,4 @@
-# R14 real FAT payload discovery candidate
+# Real FAT payload discovery candidate
 
 2026-11-07. Host-built and device-tested once. Reserved-range checks passed,
 but FAT was not handed over in the initrd. See the device result below.
@@ -6,10 +6,10 @@ but FAT was not handed over in the initrd. See the device result below.
 ## Exact artifacts
 
 - Boot image: 70283264 bytes, SHA256
-  `3aac66f411a9299c27dd8e5f9ce670763ad054366ce84f6cddd0a1be5ccd2fd8`.
+ `3aac66f411a9299c27dd8e5f9ce670763ad054366ce84f6cddd0a1be5ccd2fd8`.
 - FD: `d1cfdccc034e3f8e56e432a1d7977ec4b06a95fc20e22a444576938e38e60c6b`.
 - FAT: 67108864 bytes, SHA256
-  `ace403950c532eb4d1f57d3b0f192b771d44bc2dff51440c4ca4634472610558`.
+ `ace403950c532eb4d1f57d3b0f192b771d44bc2dff51440c4ca4634472610558`.
 - FAT CRC32: `a55551b0`; generic ramdisk has a 64-byte KTM envelope plus FAT.
 - Kernel: `75052e413dc1e4206eac4b3ec77eeff202dd271f01db8f63819828189abaab3b`.
 - ADT: `269a3b8df8fb7229280c1a7f175a4fc536f8ae8cd33e21206bc92048efd13337`.
@@ -21,16 +21,16 @@ The board.example guard remains true. No IPSW/root/Data image was added.
 
 ## Why the handoff needs an adapter
 
-The precise R13 USB log places FDT B6828000+1411196 and initrd
+The precise USB log places FDT B6828000+1411196 and initrd
 B6A29000..B7FFEB18 inside the factory A8000000..B8000000 Kernel reservation.
 DXE heap is BE360000..D8000000, so those observed ranges do not overlap it.
 This corrects the earlier unresolved concern based on video-only evidence.
 The new candidate must validate its own live EFI ownership before reading.
 
-The boot image's generic ramdisk was empty in R13, yet the firmware received
+The boot image's generic ramdisk was empty in, yet the firmware received
 about 22 MiB of initrd. Android bootloaders load vendor fragments before the
 generic ramdisk, so a FAT added to the boot image need not be at the beginning
-of that combined memory range. R14 uses a bounded, CRC-checked envelope to
+of that combined memory range. It uses a bounded, CRC-checked envelope to
 locate its own FAT after any prefix and before possible bootconfig. This is a
 board adapter, not a change to the documented common FAT format.
 
@@ -40,8 +40,8 @@ extent/header/payload CRC; copies only FAT into owned BootServicesData pages;
 and publishes read-only BlockIo after verifying the copied CRC. It rejects
 unknown ownership and does not add guessed memory reservations or change SEC.
 
-R14 also applies a reversible Tools menu patch that retains the last plugin
-title/result in Ui.Notice across menu redraw. R13's proven USB exporter PE and
+Also applies a reversible Tools menu patch that retains the last plugin
+title/result in Ui.Notice across menu redraw. 's proven USB exporter PE and
 the four own-device vendor compatibility PE hashes remain unchanged.
 
 ## Host verification
@@ -53,7 +53,7 @@ the four own-device vendor compatibility PE hashes remain unchanged.
 receipts. The temporary patches are reversed after building.
 
 Seven tests in `scripts/test_ktm_payload.py` compile the actual C range/header
-policy and check unsigned-overflow cases, R13 ranges, invalid headers, CRCs,
+policy and check unsigned-overflow cases, ranges, invalid headers, CRCs,
 truncation, duplicate envelopes and misaligned vendor prefixes/bootconfig tails.
 `scripts/build_ktm_payload_probe.py` uses the shared mtools writer, extracts all
 three FAT files and checks their exact hashes, wraps the volume, then uses the
@@ -62,13 +62,13 @@ establish actual ABL concatenation or firmware FAT discovery on this phone.
 
 ## Device checkpoint
 
-The external configuration contains only two actions: `KTM R14 payload found -
+The external configuration contains only two actions: `KTM payload found -
 Tools` and `Return to firmware`. With working input it has no countdown. Kernel
 and ADT are staged as files but **no XNU entry exists**, so this test cannot
 intentionally select XNU from its own menu. The built-in menu remains a fallback
 if payload discovery fails.
 
-After fresh Android identity/input preflight, temporarily boot the exact R14
+After fresh Android identity/input preflight, temporarily boot the exact
 image. Observe the distinctive menu label, enter its Tools action and use the
 existing USB export. Required evidence: reserved FDT/initrd checks; envelope
 offset and expected FAT size/CRC; copied BlockIo Success; loaded external config
@@ -96,11 +96,11 @@ The log confirms reserved FDT B6828000 and combined initrd
 B6A29000..B7FFEB18. It reports `payload envelope=Not Found`, refuses to publish
 the vendor initrd as FAT, and falls back to the built-in configuration. This
 proves the live input range checks and safe refusal, not FAT copying/mounting.
-The initrd range is unchanged from R13 despite a nonzero 64 MiB generic input.
+The initrd range is unchanged from despite a nonzero 64 MiB generic input.
 
 Current init_boot_b SHA matches the original capture. Offline indexing of the
 own ABL PE found header-version extraction at RVA 6f48..6f58, then the
 `version >= 4` guard at 6ffc..7004 before the `init_boot` request at 7008..701c.
 This supports testing a v3 header to avoid that specific branch. It does not
-establish that v3 will deliver this FAT; R15 tests that hypothesis separately.
-See [R15 candidate](payload-header-v3-r15.md).
+establish that v3 will deliver this FAT; tests that hypothesis separately.
+See [ candidate](payload-header-v3.md).

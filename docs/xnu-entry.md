@@ -1,26 +1,26 @@
-# R16 first CPU0 XNU entry candidate
+# First CPU0 XNU entry candidate
 
 2026-11-07. Device reached XNU early VM initialization and stopped at the fixed
 kalloc zone-count assertion. UEFI handoff and single-core kernel entry passed.
 
-R15 verified the full reserved-source → envelope → owned FAT → external config
-chain. R16 retains that exact firmware FD and v3 boot packaging. It replaces the
+The full reserved-source → envelope → owned FAT → external config chain was
+verified. It retains that exact firmware FD and v3 boot packaging. It replaces the
 action-only payload with an explicitly selected XNU entry; default remains exit
-and the working-input menu has no countdown. The board.example guard stays true.
+and the working-input menu has no countdown.
 
 ## Exact artifacts and scope
 
 - Boot image: 70279168 bytes, SHA256
-  `2c7b785e9c7da0a7f1e1fefb1544e1f95a3eb53d2b3e83cae06a77a5655ff005`.
-- FD, unchanged from R14/R15:
-  `d1cfdccc034e3f8e56e432a1d7977ec4b06a95fc20e22a444576938e38e60c6b`.
+ `2c7b785e9c7da0a7f1e1fefb1544e1f95a3eb53d2b3e83cae06a77a5655ff005`.
+- FD, unchanged from:
+ `d1cfdccc034e3f8e56e432a1d7977ec4b06a95fc20e22a444576938e38e60c6b`.
 - Diagnostic kernel SHA256:
-  `a3cf92bfd94193764b6568922481da1bef52f769591f9454ea2b105ee7df0d5e`.
+ `a3cf92bfd94193764b6568922481da1bef52f769591f9454ea2b105ee7df0d5e`.
 - Audited ADT, unchanged:
-  `269a3b8df8fb7229280c1a7f175a4fc536f8ae8cd33e21206bc92048efd13337`.
+ `269a3b8df8fb7229280c1a7f175a4fc536f8ae8cd33e21206bc92048efd13337`.
 - Kernel arguments: `-v serial=0 cpus=1`.
 - No root/Data image, original kernelcache kext closure, native UFS, GPU or
-  board PMGR operations are enabled. This tests entry, not a complete OS.
+ board PMGR operations are enabled. This tests entry, not a complete OS.
 
 The immutable raw CPU0 kernel remains unchanged. The existing UniXNU entry
 probe tool patches only a copy: blue at kernel entry, magenta immediately before
@@ -53,7 +53,7 @@ Receipts and logs are under the parent workspace's `out/boot/ktm-xnu-entry-r16/`
 
 Temporarily boot after fresh Android preflight and recording readiness. First
 export a UEFI USB snapshot through Tools. Then return to the main menu and
-select **KTM R16 CPU0 XNU entry** while recording. Capture loader allocation,
+select **KTM CPU0 XNU entry** while recording. Capture loader allocation,
 command line, physical entry/args/window, green handoff bar, blue/magenta kernel
 probes, panic text or reset. A green bar is loader progress, not proof of kernel
 execution. Kernel entry/panic cannot be recovered through the current UEFI USB
@@ -91,4 +91,4 @@ The exact kernel has 1270 fixed-type metadata views, 1123 retained after the
 unchanged VM/data-only filters. Host replay of the prepared kalloc policy and
 XNU qsort produces 34 slots for size 48 at the compiled budget 260: 16 signature
 zones + 17 type zones + 1 shared zone. This reproduces the photographed bound.
-See [R17](kalloc-budget-r17.md) for the existing-tunable experiment.
+See [kalloc budget](kalloc-budget.md) for the existing-tunable experiment.

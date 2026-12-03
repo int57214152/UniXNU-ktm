@@ -1,6 +1,6 @@
-# R19 original-provider entry diagnostic
+# Original-provider entry diagnostic
 
-2026-11-08. Host assembly and scoped pretest checks passed. R19 was temporarily
+2026-11-08. Host assembly and scoped pretest checks passed. It was temporarily
 booted once following video readiness and fresh device checks. This is a controlled CPU0 diagnostic experiment, with
 broader ABI and runtime qualifications still open.
 
@@ -17,12 +17,12 @@ The four original AMFI frames and native `thread_call_invoke`,
 The original configuration callback waits up to 30 seconds for an
 `ApplePMGRNub` service. The photograph and symbolization are archived in
 `evidence/ktm/r19-panic/`. The user confirmed Android recovery. The next
-experiment is documented in [R20 PMGR](original-pmgr-r20.md).
+experiment is documented in [ PMGR](original-pmgr.md).
 
 ## Inputs and changes
 
-R18 reached `image4 interface not available` in trust-cache initialization.
-R19 supplies the real original AppleImage4, AppleMobileFileIntegrity and
+Reached `image4 interface not available` in trust-cache initialization.
+ It supplies the real original AppleImage4, AppleMobileFileIntegrity and
 corecrypto roots plus their 11-module dependency closure from the pinned
 21H461 cache. Cache SHA256:
 f18b4df865405f2a287b84977d7aca745e056d656d9fc9df1662970ce2969de7.
@@ -38,13 +38,13 @@ are retained. Native and selected-original kalloc metadata were replayed:
 The exact original two-module TrustCache bundle is 61356 bytes, with 2478 and
 76 entries. SHA256 7416ca4f8377146626bb284e2133c76bee6cb4e3ee0af5d648b186235a7323a7
 matches the profile's accepted digest. Modules are unchanged. The ADT differs
-from R18 only in a fresh random seed and a zeroed TrustCache handoff placeholder.
+from only in a fresh random seed and a zeroed TrustCache handoff placeholder.
 No external root/Data image is supplied; inherited source MockFS fixture mode
 remains compiled.
 
-R18's exact tested UEFI FD and v3 packaging are reused. The menu defaults to
+'s exact tested UEFI FD and v3 packaging are reused. The menu defaults to
 exit without a countdown. The manual entry is
-`KTM R19 CPU0 original security entry`, arguments
+`KTM CPU0 original security entry`, arguments
 `-v serial=0 cpus=1 kt_fixed_zones=248`.
 
 ## Scoped reference and service review
@@ -90,22 +90,22 @@ provider or policy failure check was removed.
 ## Artifacts and procedure
 
 - Boot image: parent workspace out/boot/ktm-original-security-r19/boot.img,
-  70279168 bytes, SHA256
-  b119537bd8a3f3e57f61eeb3eb58fa75c157e80afcedb051bcb3f0179c82a2da.
+ 70279168 bytes, SHA256
+ b119537bd8a3f3e57f61eeb3eb58fa75c157e80afcedb051bcb3f0179c82a2da.
 - Diagnostic kernel SHA256:
-  a0590361205f97eea2708576b8c2718b573dafff201850a850d85292f71c8a33.
+ a0590361205f97eea2708576b8c2718b573dafff201850a850d85292f71c8a33.
 - UEFI FD SHA256:
-  a53e13a0ccc963066c49ebe98ce921bfed3e536a21e894888e122bc2aed9a657.
+ a53e13a0ccc963066c49ebe98ce921bfed3e536a21e894888e122bc2aed9a657.
 - Parent evidence: logs/ktm-r19-final-audit.json, ktm-r19-loader-audit.json,
-  ktm-security-kalloc-policy.json, ktm-security-adrp-traces.json,
-  ktm-resource-service-entries.json and ktm-resource-service-starts-annotated.txt.
+ ktm-security-kalloc-policy.json, ktm-security-adrp-traces.json,
+ ktm-resource-service-entries.json and ktm-resource-service-starts-annotated.txt.
 - Reproduction: scripts/build_ktm_original_security_probe.py,
-  audit_ktm_r19_loader.py and finalize_ktm_r19_audit.py.
+ audit_ktm_r19_loader.py and finalize_ktm_r19_audit.py.
 
 After Android/USB/video readiness, perform fresh device identity and B-slot
 firmware preflight, then exact-hash fastboot temporary boot once. Start the
 USB receiver after fastboot succeeds. Export a UEFI snapshot first and wait for
-receipt; then select the manual R19 XNU entry once while recording the screen.
+receipt; then select the manual XNU entry once while recording the screen.
 Capture the first panic or subsequent progress, preserve the result and restore
 Android. Record phone-key return behavior separately. Do not automatically
 repeat the test or write a device partition.

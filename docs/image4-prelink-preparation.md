@@ -1,20 +1,20 @@
-# R18 Image4 boundary and prelink preparation
+# Image4 boundary and prelink preparation
 
 2026-11-07. No new device boot was performed for this preparation.
 
 ## Device evidence
 
-IMG_1999.jpeg shows `image4 interface not available @kern_trustcache.c:472`.
+A panic capture shows `image4 interface not available @kern_trustcache.c:472`.
 Photo SHA256: 53b658591fc7ba517a1d1b80cf8d5d1dbe5a6df2ec045a51d38bfbb6503317ec.
-Exact R18 diagnostic-kernel symbols resolve the frames as:
+Exact diagnostic-kernel symbols resolve the frames as:
 
-- fffffff007768350: trust_cache_runtime_init.
-- fffffff0072d8794: kernel_bootstrap_thread.
-- fffffff00742a4a4: Call_continuation.
+- Fffffff007768350: trust_cache_runtime_init.
+- Fffffff0072d8794: kernel_bootstrap_thread.
+- Fffffff00742a4a4: Call_continuation.
 
 The trust-cache call follows the audited mandatory full source-provider call,
 its failure/non-null guards, PE_init_iokit and EARLY_BOOT dispatch. Reaching it
-therefore establishes that R18 passed the old SHA1 fault and the full provider
+therefore establishes that passed the old SHA1 fault and the full provider
 initialization returned successfully. Individual POST test output was not
 captured; this is control-flow evidence, not a certification claim.
 
@@ -43,8 +43,8 @@ retry, refuses nonexact Range responses and has a total-transfer cap.
 
 - KernelCache member: kernelcache.release.ipad7, 16238580 bytes.
 - Decoded arm64 cache: 46415872 bytes; SHA256
-  f18b4df865405f2a287b84977d7aca745e056d656d9fc9df1662970ce2969de7,
-  exactly matching the selected kernelcache pin.
+ f18b4df865405f2a287b84977d7aca745e056d656d9fc9df1662970ce2969de7,
+ exactly matching the selected kernelcache pin.
 - StaticTrustCache member: 044-76040-038.dmg.trustcache, 59519 bytes.
 - SystemTrustCache member: 044-76034-038.dmg.trustcache, 1871 bytes.
 
@@ -54,11 +54,11 @@ No root-volume disk image or device partition was downloaded or written.
 ## Host-only prelink experiment
 
 scripts/build_ktm_prelink_host.py temporarily selects prelinked crypto in the
-existing SDK tree and restores the original entry .config in finally; restoration
+existing SDK tree and restores the original entry.config in finally; restoration
 was verified. TrustCache runtime stays enabled. The raw kernel has no undefined
 imports. Native source and prelinked provider selection now suppress both the
 source-only caller and definition in prelinked mode; changing modes invalidates
-both affected objects. This does not change source-mode R18 semantics.
+both affected objects. This does not change source-mode semantics.
 
 The prototype includes 30 code components plus a codeless dependency, including
 AppleImage4, AppleMobileFileIntegrity and corecrypto. 69294 emitted pointers
@@ -91,7 +91,7 @@ trust-cache bundling and final ADT/loader allocation checks follow qualification
 
 Parent-workspace artifacts: logs/ktm-prelink-host-result.json,
 ktm-prelink-candidate-audit.json, out/kernel/ktm-prelinked-593428e567c2.macho,
-its .prelink.json report and out/host-checks/ktm-security-prelink/. This is a
+its.prelink.json report and out/host-checks/ktm-security-prelink/. This is a
 host-analysis milestone, not a new loadable firmware release.
 
 ## Release-cache ABI configuration (2026-11-08)
@@ -104,7 +104,7 @@ C calling-convention or structure-layout proof.
 Of 209 shared exported vtables, OSKext initially differed: original 80 method
 slots, native 82. The two native-only slots are `registerWithDTrace` and
 `unregisterWithDTrace`, conditionally declared under CONFIG_DTRACE. The exact
-original/native start() entry prologues match for ten instructions; the first
+original/native start entry prologues match for ten instructions; the first
 three virtual-call offsets differ by exactly 16 bytes. Thirteen unique short
 branch-free method bodies correlate at a two-slot offset later in the table.
 This identifies a real DEVELOPMENT/RELEASE configuration difference, rather
@@ -119,9 +119,9 @@ DTrace conditional without changing its body. The first two rebuilds exposed
 those respective declaration/link prerequisites; the third rebuild passed.
 All six subsystem configuration headers disable DTrace. The resulting native
 kernel has zero undefined symbols and the real stack accessor. OSKext is now
-80 slots with start() at slot 36; all 209 compared vtables have equal lengths
+80 slots with start at slot 36; all 209 compared vtables have equal lengths
 and no known-name slot mismatch. 197 tables still contain unnamed original
-slots, so this is not a complete ABI proof. No existing R18 artifact was modified.
+slots, so this is not a complete ABI proof. No existing artifact was modified.
 
 Native SHA256: 45bb7f3dd62cd9b2d8fe6ce54459937d7530823aec843356783a2f2a2b9d622d.
 Full 30-component host prelink SHA256:
@@ -139,11 +139,11 @@ pinned to 10063.141.1. The DTrace finding does not eliminate other ABI questions
 
 ## Original hardware personality review
 
-The exact R18 ADT was decoded without changing its private identity inputs.
+The exact ADT was decoded without changing its private identity inputs.
 Its name/compatible/device_type/model values were compared using the criteria
 of IODTCompareNubName. AppleImage4 matches /defaults. Neither AppleARMPE's
 AppleARM name nor AppleBringUpPMGR's pmgr1,bring-up name occurs in that ADT.
-These are name-criterion findings, not proofs about indirect calls or start().
+These are name-criterion findings, not proofs about indirect calls or start.
 
 AppleARMCPU **does** match /cpus/cpu0 through device_type=cpu. Native ArmCpu
 has score 2000 versus 100 for AppleARMCPU, but priority alone does not prove

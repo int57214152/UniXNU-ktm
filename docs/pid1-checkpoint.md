@@ -1,8 +1,8 @@
-# R23 PID 1 checkpoint
+# PID 1 checkpoint
 
-R22 displayed the early XNU bars over the retained menu. Its fixture loops
+Displayed the early XNU bars over the retained menu. Its fixture loops
 after its system calls without drawing, so the screen left PID 1 execution
-unresolved. R23 replaces that fixture with a test that checks `getpid()`
+unresolved. replaces that fixture with a test that checks `getpid`
 and `hw.pagesize`, then exits. The existing DEVELOPMENT boot argument
 `panic_on_error_exit=launchd` renders the encoded exit status on screen.
 
@@ -14,9 +14,9 @@ and `hw.pagesize`, then exits. The existing DEVELOPMENT boot argument
 
 The host audit verified the three syscall sites in the FAT readback, the
 13 CodeDirectory page hashes, the single engineering cdhash entry, and the
-DarwinBoot ADT and RAMDisk checks. The image uses the R22 kernel, UEFI FD,
-ADT and original TrustCache modules. The engineering module lists the R23
-fixture. The menu entry is `KTM R23 PID 1 checkpoint`.
+DarwinBoot ADT and RAMDisk checks. The image uses the kernel, UEFI FD,
+ADT and original TrustCache modules. The engineering module lists the
+fixture. The menu entry is `KTM PID 1 checkpoint`.
 
 `out/boot/ktm-pid1-checkpoint-r23/boot.img` has FAT CRC32 `4990FFC9`
 and SHA-256 `9314c742018b57a1b950b08a27330282b9708b7df380931d5b4b5b5484764d47`.

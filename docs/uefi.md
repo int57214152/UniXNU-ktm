@@ -1,9 +1,8 @@
-# KTM UEFI menu milestone — R10
-
+# KTM UEFI menu milestone
 Device: OnePlus Ace 6 / PLQ110 / ktm / SM8750, Android
 PLQ110_17.0.0.104(CN01), active slot b. Observed 2026-11-05.
 
-The user's video IMG_1981.MOV shows the UniXNU 0.1.0 built-in menu. Selection
+The user's video A panic capture shows the UniXNU 0.1.0 built-in menu. Selection
 moves from Restart to Power off with the volume keys. The user subsequently
 confirmed entering Tools and seeing logs or a QR code with the power key.
 Advanced Logger export was later recovered from all 29 QR pages. Per-frame,
@@ -32,12 +31,12 @@ patch receipts and hashes. No published device revision is claimed.
 Local evidence outside this device draft:
 
 - `out/boot/ktm-uefi-nosd-r10/`: boot.img, probe.json, first-device-test.json,
-  source-patches with the exact source patch snapshots and board boot hook.
-- `logs/ktm-firmware-host/result.json` at R10 build time, and
-  `logs/r10-diagnostic-fv-verification.json`: build and extracted-PE verification.
+ source-patches with the exact source patch snapshots and board boot hook.
+- `logs/ktm-firmware-host/result.json` at build time, and
+ `logs/r10-diagnostic-fv-verification.json`: build and extracted-PE verification.
 - `evidence/ktm/r10-video/`: source video receipt, frames and milestone analysis.
 - `uefi-ktm-overlay/`: board source snapshot; `scripts/` contains reproducible
-  input audit, local binary adaptation, build, readback and test helpers.
+ input audit, local binary adaptation, build, readback and test helpers.
 
 These inputs remain private local artifacts, including proprietary firmware.
 
@@ -61,7 +60,7 @@ bound device identity, slot b, product sun, unlocked state and exact image hash
 passed. Sending/Booting returned OKAY, total 0.425 seconds. Only temporary boot
 was performed; no flash/erase/set_active operation was used.
 
-On screen, R10 reports optional SD initialization skipped, after-console
+On screen, reports optional SD initialization skipped, after-console
 returned and BDS continued. The built-in menu has Return to firmware, Restart,
 Power off and Tools. `no boot entry found` is expected for this image: it has
 no XNU payload or root volume. Log output currently overlaps the UI.
@@ -70,7 +69,7 @@ no XNU payload or root volume. Log output currently overlaps the UI.
 
 Target CPU_Vectors configuration was restored and the configuration bridge
 verified. The device's own SPMI/PMIC, UFS and charger PEs carry reviewed
-compatibility edits. R9 isolated the final startup stop to the optional SD
+compatibility edits. It isolated the final startup stop to the optional SD
 initialization event; the target runtime DT has SD host status `disabled` and
 UFS status `ok`. The KTM-specific after-console hook skips that event while
 retaining USB and RFS hooks. This establishes the startup path, not a diagnosis

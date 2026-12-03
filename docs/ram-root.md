@@ -1,8 +1,8 @@
-# R21 RAM root
+# RAM root
 
-R20 reached `IOFindBSDRoot` and panicked before `vfs_mountroot`. R21 uses
-DarwinBoot's RAMDisk handoff and selects `rd=md0` with the R20 kernel, UEFI FD
-and original TrustCache. The manual entry is `KTM R21 CPU0 RAM root`.
+Reached `IOFindBSDRoot` and panicked before `vfs_mountroot`. It uses
+DarwinBoot's RAMDisk handoff and selects `rd=md0` with the kernel, UEFI FD
+and original TrustCache. The manual entry is `KTM CPU0 RAM root`.
 
 The RAMDisk carries the existing UniXNU native-user assembly fixture.
 WSL LLVM 18 resolves its local references. The board builder supplies a
@@ -30,7 +30,7 @@ the UniXNU menu, and the 20,673-byte USB snapshot passed CRC and SHA-256
 verification. The device reported FAT CRC32 `EE438200`. The workspace
 contains the log and receipt in `evidence/ktm/r21-preentry/`.
 
-Manual XNU entry reached PID 1 exec. The R21 photograph shows
+Manual XNU entry reached PID 1 exec. The photograph shows
 `unexpected SIGKILL of launchd` with namespace 9 and code 0x8.
 The XNU reason definitions identify `OS_REASON_EXEC` and
 `EXEC_EXIT_REASON_SECURITY_POLICY`. The symbolized stack includes

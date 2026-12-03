@@ -1,9 +1,9 @@
-# R15 boot-header v3 candidate
+# Boot-header v3 candidate
 
 2026-11-07. Built, unpack-verified and device-tested: custom FAT handoff,
 owned-copy publication and external configuration loading all passed.
 
-The R14 runtime rejected the unchanged vendor initrd because it lacked the
+The runtime rejected the unchanged vendor initrd because it lacked the
 custom FAT envelope. Current init_boot_b still matches the captured image.
 In the captured ABL PE, RVA 6f48..6f58 reads boot-header offset 0x28 and stores
 the version in BootInfo+458. At 6ffc..7004 a comparison with 4 branches away for
@@ -19,12 +19,12 @@ These are read-only analysis of local captured inputs; ABL was not patched.
 
 ## Exact controlled change
 
-`scripts/build_ktm_header3_probe.py` reuses the R14 immutable FD and exact
+`scripts/build_ktm_header3_probe.py` reuses the immutable FD and exact
 generic ramdisk. Only the boot header format changes from v4 to v3:
 
 - Header size 1584 → 1580 at offset 20.
 - Header version 4 → 3 at offset 40.
-- v4 signature-size field (4096) disappears at offset 1580.
+- V4 signature-size field (4096) disappears at offset 1580.
 - The 4096-byte all-zero v4 signature placeholder tail is absent.
 
 The builder verifies every byte of the kernel and generic ramdisk remains
@@ -40,7 +40,7 @@ Folder: `out/boot/ktm-payload-header-v3-r15/` in the parent workspace.
 ## Device checkpoint
 
 After fresh Android input preflight and user readiness, temporarily boot once.
-The external menu still says **KTM R14 payload found - Tools**, intentionally:
+The external menu still says **KTM payload found - Tools**, intentionally:
 retaining its exact bytes keeps this a header-only comparison. Export USB logs
 from that menu, or from fallback Tools if it is absent. Expected evidence is
 changed initrd size plus envelope offset/CRC, copied BlockIo Success and loaded
@@ -67,4 +67,4 @@ entries with no countdown; the user entered Tools and exported this snapshot.
 This verifies the v3 payload-discovery path on this exact device/firmware. The
 user has restored Android. XNU remains unstarted; no storage, root or userland
 result is implied. Raw receipt/evidence is in the parent workspace under
-`evidence/ktm/r15-usb-export/` and the R15 exact-image device-test JSON.
+`evidence/ktm/r15-usb-export/` and the exact-image device-test JSON.

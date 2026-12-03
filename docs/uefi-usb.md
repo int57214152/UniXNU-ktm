@@ -1,4 +1,4 @@
-# R13 USB snapshot receipt
+# USB snapshot receipt
 
 2026-11-07, OnePlus Ace 6 PLQ110 / ktm / SM8750. Android preflight matched
 PLQ110_17.0.0.104(CN01), slot b, all five captured firmware hashes, and the
@@ -8,11 +8,11 @@ is-userspace no. No flash/erase/set_active command was used.
 ## Exact candidate
 
 - Boot image: 3,170,304 bytes, SHA256
-  `6760d251aa6558ed0fee341ccfe5e3726ec0e0d7e4b81d95ecbc5107b07c30b5`.
+ `6760d251aa6558ed0fee341ccfe5e3726ec0e0d7e4b81d95ecbc5107b07c30b5`.
 - FD SHA256: `8b0b7fe63dc297e5af1439fe07fb91699ac4d006ffb23ce501815574c3c486a5`.
 - Exporter PE SHA256: `f671ae85e369905ff3bbe3d98423eb3980b805ebd38d5bae5f97d4986f50cade`.
 - Mu base: `6b3d90b79e191e08171bfedd3980234a7e49d340`, with hashed local
-  ktm overlays; this is not a clean upstream revision.
+ ktm overlays; this is not a clean upstream revision.
 - Exporter C SHA256: `8859de0eeb074049559b708e2fa2912e229d9b9a934902a6b2c59252c48dd8fe`.
 
 Local source snapshot and build receipts are archived in the parent workspace
@@ -57,14 +57,14 @@ completed successfully, exited 0 and received the expected acknowledgement:
 - SHA256: `9fb824f3a8c336060b1ce48a1b6fab7664076149530338d163182d2720779d0c`.
 - Independent saved-file length/CRC/SHA checks passed.
 - This snapshot includes the first export's `StartController=Success`,
-  `Configure=Success`, bus speed 3 (USB2 high speed), full read/CRC ACK sequence,
-  and `Stop=Success requested_bytes=20441 result=Success`.
+ `Configure=Success`, bus speed 3 (USB2 high speed), full read/CRC ACK sequence,
+ and `Stop=Success requested_bytes=20441 result=Success`.
 
 The user saw no persistent completion message. Source inspection explains this:
 `UniXNULib/Menu.c` calls the plugin, ignores its return value, then immediately
 calls `UniXNUMenuRun` again. The redraw replaces the tool's final DrawStatus.
 This is a presentation issue, not a failed first transfer or controller stop.
-Preserve the outcome in the menu on a future candidate; R13 remains unchanged.
+Preserve the outcome in the menu on a future candidate; remains unchanged.
 
 ## Scope
 

@@ -30,9 +30,9 @@ The XNU incremental build identity now includes the UFS selection and
 archive digest, so the conditional IOKit table is rebuilt when UFS is
 enabled or disabled. Host checks confirmed the matching table in the
 prelinked binary and replayed the allocator policy at 31 of 32 slots.
-The R23 UEFI, ADT, trust cache and RAM root fixture are reused.
+The UEFI, ADT, trust cache and RAM root fixture are reused.
 
-R24 image `out/boot/ktm-ufs-inspect-r24/boot.img` has SHA-256
+Image `out/boot/ktm-ufs-inspect-r24/boot.img` has SHA-256
 `b6ca6e6cfa24ce4be20d5fa300a59a8fbf66c7143d968a144db755fc50d12cb3`.
 It was temporarily booted with fastboot. The UEFI log export verified
 20673 bytes with CRC32 `00CF44AB`, and the firmware reported the expected FAT
@@ -55,9 +55,9 @@ stream match and context for `0x60`. The existing transfer-list address
 is a controller register value. Its mapping and ownership are unverified.
 XNU block reads and an original APFS root mount remain unverified.
 
-## R25 queue and stream inspection
+## Queue and stream inspection
 
-R25 uses the same temporary boot path with `ktm-ufs-inspect=2`. The
+Uses the same temporary boot path with `ktm-ufs-inspect=2`. The
 observer reads UFS interrupt status and both legacy request lists. It
 reads the UFS memory configuration register when the version and
 capability advertise MCQ. The SMMU snapshot includes the global control,
@@ -73,7 +73,7 @@ kalloc slots, the production loader validators, and FAT readback.
 The exact image is `out/boot/ktm-ufs-inspect-r25/boot.img` with SHA-256
 `e8af32aa2c3816968d72b6d1700ebc7b8c2984aea74c31a987784fe9b00bf342`
 and FAT CRC32 `941D8FE0`. The host audit is `logs/ktm-r25-loader-audit.json`.
-R25 was temporarily booted once. The UEFI USB export verified 20673
+ It was temporarily booted once. The UEFI USB export verified 20673
 bytes with CRC32 `098B4660`. The firmware reported the expected FAT CRC32
 `941D8FE0`. The USB evidence is in `evidence/ktm/r25-preentry/`.
 
@@ -95,25 +95,25 @@ bank 0 route does not cover this board's bank 1. Inspect the inherited
 context type and addressing and establish a DMA mapping for the XNU
 buffer before issuing the first read. The GPT block read remains pending.
 
-## R26 context attributes
+## Context attributes
 
-R26 keeps the R25 queue and stream snapshot and adds the matched context
+Keeps the queue and stream snapshot and adds the matched context
 bank's `CBAR`, `CBA2R` and `FSR`. It counts valid translation routes
 to that bank in the same scanned group range. Register offsets are based
 on the register page size and the reported bank geometry. The observer
 uses read-only mappings and stops on the framebuffer.
 
-Use the R25 WSL procedure with `--ufs-inspect 26`. The loader audit
+Use the WSL procedure with `--ufs-inspect 26`. The loader audit
 verified the exact image, production validators, FAT readback and
 31 of 32 kalloc slots. The image is
 `out/boot/ktm-ufs-inspect-r26/boot.img`, SHA-256
 `70140fe5f905613aa9c27f42ca1959ff6e046250e2a1061b2afb26d5fa2ddba5`,
 FAT CRC32 `72D2F0F7`. The host audit is `logs/ktm-r26-loader-audit.json`.
-R26 was temporarily booted once. The UEFI USB export verified 20673
+ It was temporarily booted once. The UEFI USB export verified 20673
 bytes with CRC32 `600C82F1`. The firmware reported the expected FAT
 CRC32 `72D2F0F7`. USB evidence is in `evidence/ktm/r26-preentry/`.
 
-The XNU screen repeated the R25 queue and routing values and reported
+The XNU screen repeated the queue and routing values and reported
 `BANK=1 REFS=1` across the scanned 128 groups. The bank had
 `CBAR=0x0001f000` (type 1, stage 1 context with stage 2 bypass),
 `CBA2R=0x1` (VA64), and `SCTLR=0x0a9f00e0` (M clear). This is consistent
@@ -130,9 +130,9 @@ buffer and transfer list after verifying the legacy queues are idle.
 Validate transport and capacity before comparing LUN 0 GPT CRCs with
 the Android baseline. End-to-end DMA and block I/O are still unverified.
 
-## R27 LUN 0 GPT read
+## LUN 0 GPT read
 
-The R27 candidate checks the R26 stream, context and idle queues before
+The candidate checks the stream, context and idle queues before
 starting DMA. It retains the firmware SMMU settings and uses a bounded,
 page-aligned physical arena owned by XNU. The native legacy queue and
 command helpers come from the pinned Pagani drivers. The controller uses
@@ -152,10 +152,10 @@ Use the WSL procedure above with `--ufs-inspect 27`. The existing
 passed for `out/boot/ktm-ufs-inspect-r27/boot.img`, SHA-256
 `ebb5a124c6ee5f1de9216268979d3358fa3debc4c6485a16482abe9411eb2612`,
 FAT CRC32 `50A2C802`. The host audit is `logs/ktm-r27-loader-audit.json`.
-Fastboot temporarily booted R27 once. Windows saved the 20673-byte
+Fastboot temporarily booted once. Windows saved the 20673-byte
 UEFI snapshot with CRC32 `3F5F351D`, and the firmware reported the
 expected FAT CRC32 `50A2C802`. The XNU framebuffer reported
-`KTM R27 UFS GPT: PASS`. The capacity was 249102336 blocks of 4096
+`KTM UFS GPT: PASS`. The capacity was 249102336 blocks of 4096
 bytes. Both the stored and recomputed GPT header and entry-array CRCs
 matched Android. GFSR stayed zero and FSR stayed `0x400`. The transfer
 list was stopped before the success marker. Evidence is in
@@ -163,13 +163,13 @@ list was stopped before the success marker. Evidence is in
 This verifies read-only UFS transport through the inherited SMMU route.
 APFS mounting and original userspace remain unverified.
 
-## R28 bounded window read
+## Bounded window read
 
-R28 used the shared `RootWindowRead.h` to read seven 512-byte sectors,
+Used the shared `RootWindowRead.h` to read seven 512-byte sectors,
 then nine sectors starting at sector seven within an 8192-byte window
 on LUN 0. The latter request crosses the physical 4096-byte boundary.
 The window was bounded to LBA 1 and 2. Both CRCs and the SMMU baseline
-matched R27 on device. This exercises the window reader used by the
+matched on device. This exercises the window reader used by the
 block-device publication path. IOMedia publication and mounting
 remain unverified.
 

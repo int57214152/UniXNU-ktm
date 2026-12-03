@@ -17,12 +17,12 @@ defconfig = "ktm_defconfig"
 # Entry bring-up has no measured original IOAESAccelerator prelink closure.
 # Source corecrypto remains; defer SoftwareAES and its original-method binder.
 archives = [
-  "build-corecrypto-14.py",
-  "build-corecrypto-14.py --namespace",
-  "component:ArmDTPlatform",
-  "component:ArmCpu",
-  "build-mockfs-fixture.py",
-  "build-libpthread-kernel.py",
+ "build-corecrypto-14.py",
+ "build-corecrypto-14.py --namespace",
+ "component:ArmDTPlatform",
+ "component:ArmCpu",
+ "build-mockfs-fixture.py",
+ "build-libpthread-kernel.py",
 ]
 
 # The packaging script selects the defconfig of each OS profile from [package.defconfig].
@@ -32,7 +32,7 @@ patch_series = ["arch:patches/xnu/series", "soc:patches/xnu/series", "os:patches
 [kernel.prelink]
 # Exact-cache hardware selection; does not modify Image4/AMFI personalities or code.
 # Explicit roots keep IOHIDFamily in the copied components so the touch driver can bind
-# the original IOHIDDevice ABI (29-root default drops it and the bound addresses are empty).
+# The original IOHIDDevice ABI (29-root default drops it and the bound addresses are empty).
 roots = ["com.apple.AppleFSCompression.AppleFSCompressionTypeZlib", "com.apple.driver.AppleARMPlatform", "com.apple.driver.AppleARMWatchdogTimer", "com.apple.driver.AppleAudioClockLibs", "com.apple.driver.AppleEffaceableStorage", "com.apple.driver.AppleIISController", "com.apple.driver.AppleM2ScalerCSCDriver", "com.apple.driver.AppleMobileFileIntegrity", "com.apple.driver.ApplePMGR", "com.apple.driver.IODARTFamily", "com.apple.filesystems.apfs", "com.apple.iokit.CoreAnalyticsFamily", "com.apple.iokit.IOAVFamily", "com.apple.iokit.IOAudio2Family", "com.apple.iokit.IOCECFamily", "com.apple.iokit.IOCryptoAcceleratorFamily", "com.apple.iokit.IOGPUFamily", "com.apple.iokit.IOHDCPFamily", "com.apple.iokit.IOMobileGraphicsFamily", "com.apple.iokit.IOReportFamily", "com.apple.iokit.IOSlowAdaptiveClockingFamily", "com.apple.iokit.IOStorageFamily", "com.apple.iokit.IOSurface", "com.apple.kec.Libm", "com.apple.kec.corecrypto", "com.apple.kext.AppleMatch", "com.apple.kext.CoreTrust", "com.apple.security.AppleImage4", "com.apple.security.sandbox", "com.apple.iokit.IOHIDFamily", "com.apple.iokit.IOHIDEventDriver"]
 extra_args = ["--personality-policy", "kits/ktm/prelink-personalities.json"]
 
@@ -43,11 +43,11 @@ include_dirs = ["soc:dts"]
 [firmware]
 # Scripts that run before the firmware build, with UNIXNU_UEFI (the firmware checkout) and
 # UNIXNU_DEVICE (this repository) in the environment: fetch the official firmware archive, extract
-# the inputs, generate the package binaries, build the firmware device tree, check the memory map.
-# preflight = ["scripts/download-ktm-firmware.py", "scripts/extract-ktm-firmware.py --delete-archive", "scripts/check-ktm-firmware.py"]
+# The inputs, generate the package binaries, build the firmware device tree, check the memory map.
+# Preflight = ["scripts/download-ktm-firmware.py", "scripts/extract-ktm-firmware.py --delete-archive", "scripts/check-ktm-firmware.py"]
 
 # Firmware inputs currently come from hashed local device backups.
-# The isolated R10 menu probe is device-verified; the complete XNU pipeline stays guarded.
+# The isolated menu probe is device-verified; the complete XNU pipeline stays guarded.
 config = "ktm"
 dsc = "Platforms/OnePlus/ktmPkg/ktm.dsc"
 fd = "Build/ktmPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
@@ -56,8 +56,8 @@ submodules = ["Common/Mu", "Common/Mu_OEM_Sample", "Silicon/Silicium/OpensslPkg/
 
 [bootimg]
 # The device tree of the boot image, relative to the build tree; a firmware preflight
-# script builds it (docs/porting/packaging.md).
-# dtb = "build/ktm/ktm.dtb"
+# Script builds it (docs/porting/packaging.md).
+# Dtb = "build/ktm/ktm.dtb"
 
 [firmware.defines]
 DEVICE_MODEL = "ktm"
@@ -77,11 +77,11 @@ unixnu = "../UniXNU"
 [package.defconfig]
 "ipados-17.7.11-21H461" = "ktm_defconfig"
 # A second OS profile of the same branch: only the values that differ, merged over the
-# board, with remove listing the dotted keys the board sets and this profile does not.
+# Board, with remove listing the dotted keys the board sets and this profile does not.
 # [os_overrides."ipados-26.5.2-23F84".kernel]
-# config_fragments = ["arch:configs/common.config", "os:configs/ipados.config"]
+# Config_fragments = ["arch:configs/common.config", "os:configs/ipados.config"]
 # [os_overrides."ipados-26.5.2-23F84"]
-# remove = ["payload.root_policies"]
+# Remove = ["payload.root_policies"]
 
 [payload.adt]
 # Supply the board's identity seed through --unique-chip-id.

@@ -1,9 +1,9 @@
-# R18 pre-IOKit source-provider initialization
+# Pre-IOKit source-provider initialization
 
 2026-11-07. Source rebuilt; host/final-artifact checks and device pre-entry
 USB/FAT checks passed. Device progressed beyond the prior SHA1 fault to the
 missing Image4 interface check; phone-key feedback is pending. This addresses
-R17's null g_crypto_funcs read during platform UUID SHA1.
+'s null g_crypto_funcs read during platform UUID SHA1.
 
 ## Dependency and ordering change
 
@@ -52,7 +52,7 @@ source patches are reversed after building.
 ## Exact candidate
 
 - Boot image: 70279168 bytes, SHA256
-  `12dcbd194ef89ee87beea1c8e01485ad8c69a9ae551e9d77ae855529597ce6c2`.
+ `12dcbd194ef89ee87beea1c8e01485ad8c69a9ae551e9d77ae855529597ce6c2`.
 - FD: `a53e13a0ccc963066c49ebe98ce921bfed3e536a21e894888e122bc2aed9a657`.
 - Raw native kernel: `e48be9f5116886baa69c56d0dd49dc786a18022ca042d506e2f06c2ce8669cbd`.
 - Diagnostic kernel: `7bc8a9a538bca4e94ee5774ed95516e2dcbe662802a5f4f0831f942450d5cab2`.
@@ -69,7 +69,7 @@ envelope decodes, and the v3 boot builder verifies every packed part.
 The four own-device SPMI/PMIC/UFS/charger PE hashes are unchanged. RAMdisk
 ownership/envelope logic is unchanged. Native UFS/GPU/PMGR and root/Data remain
 disabled/absent, and board.example stays true. Menu default is exit with no
-working-input countdown; XNU entry is selected manually as KTM R18 CPU0 XNU entry.
+working-input countdown; XNU entry is selected manually as KTM CPU0 XNU entry.
 
 Base revisions remain UniXNU c1ecc5b74c9dc4ced13bcfbd81a2c3998025a5e5,
 Mu 6b3d90b79e191e08171bfedd3980234a7e49d340 and SM8750

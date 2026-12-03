@@ -1,7 +1,7 @@
-# R20 original PMGR service publication
+# Original PMGR service publication
 
-2026-11-11. R19 executed the original AMFI deferred configuration callback
-and panicked while looking up `ApplePMGRNub`. R20 uses the original ApplePMGR
+2026-11-11. executed the original AMFI deferred configuration callback
+and panicked while looking up `ApplePMGRNub`. It uses the original ApplePMGR
 module already included in the same 11-module closure. The pinned Pagani
 adapter loads that module, checks the original metaclasses, attaches a provider
 and creates and registers a nub with the original factory. It exercises the
@@ -18,7 +18,7 @@ uses `-v serial=0 cpus=1 kt_fixed_zones=248 sheng-pmgr=2`.
 
 The prelink audit verified all 24,029 pointer bindings, the eight absolute
 PMGR symbols, the AON vtable slots 320 and 321, and the late initialization
-branch. All original extents match R19 after normalizing native pointer
+branch. All original extents match after normalizing native pointer
 rebindings. The compiled allocation policy replay uses 31 slots at budget
 248. The production loader parsers, allocation bound and FAT/boot readback
 pass. Broad runtime and ABI qualification remain open.
@@ -26,7 +26,7 @@ pass. Broad runtime and ABI qualification remain open.
 The 70,279,168-byte image is `out/boot/ktm-original-pmgr-r20/boot.img` in the
 parent workspace. SHA256
 `a269d5e4f04beb40215f452536810159d6ce9746da1ede41b2c2ae44fc41c4ee`.
-The exact R19 UEFI FD, v3 boot header and profile-pinned TrustCache are reused.
+The exact UEFI FD, v3 boot header and profile-pinned TrustCache are reused.
 The ADT carries a fresh random seed. The menu defaults to exit without a
 countdown.
 
@@ -51,11 +51,11 @@ image directory.
 
 After the manual CPU0 PMGR entry, the user saw green, blue and magenta bands
 over the retained menu for about 30 seconds. The full-resolution photographs
-identify `Failed to mount root device @IOKitBSDInit.cpp:984`. The exact R20
+identify `Failed to mount root device @IOKitBSDInit.cpp:984`. The exact
 kernel symbols resolve the frames to `IOFindBSDRoot`, `bsd_init`,
 `kernel_bootstrap_thread` and `Call_continuation`. This root-device lookup
-occurs after the PMGR hook and before `vfs_mountroot`. R20 includes no root
-RAM disk or native storage provider. The original R19 AMFI panic was not
+occurs after the PMGR hook and before `vfs_mountroot`. includes no root
+RAM disk or native storage provider. The original AMFI panic was not
 reproduced during this boot. Direct PMGR publication telemetry remains absent.
 Both sets of photographs and their checksums are in `evidence/ktm/r20-panic/`.
 

@@ -1,15 +1,15 @@
-# R17 fixed kalloc budget candidate
+# Fixed kalloc budget candidate
 
 2026-11-07. Device passed the prior fixed-kalloc assertion and reached IOKit
 platform initialization, then faulted on a null crypto function table.
 
-R16 successfully entered XNU and reached vm_mem_bootstrap/kalloc_init, then
+Successfully entered XNU and reached vm_mem_bootstrap/kalloc_init, then
 asserted at kalloc.c:1779 because a fixed-size category exceeded its 32-entry
 zone array. The source assertion remains necessary to prevent an overflow.
 
 ## Reproduction using the exact kernel
 
-`scripts/analyze_ktm_kalloc_policy.py` checks the R16 kernel SHA, decodes its
+`scripts/analyze_ktm_kalloc_policy.py` checks the kernel SHA, decodes its
 64-byte fixed kalloc view records and plain mapped pointers, validates flags,
 applies the same VM/data-only filters and signature/name grouping, then compiles
 the actual prepared policy functions and XNU qsort for a host replay. No kernel
@@ -33,11 +33,11 @@ Reports: `logs/ktm-r16-kalloc-policy.json`, `ktm-r16-kalloc-host-replay.txt` and
 `out/host-checks/ktm-kalloc-policy/` in the parent workspace. The dataset is this
 native-only kernel; a different prelink population requires a new analysis.
 
-## Controlled R17 change
+## Controlled change
 
-R17 uses XNU's existing TUNABLE(uint16_t, kt_fixed_zones, ...) startup argument:
+Uses XNU's existing TUNABLE(uint16_t, kt_fixed_zones,...) startup argument:
 `-v serial=0 cpus=1 kt_fixed_zones=248`. The native kernel, its assertions,
-diagnostic probes and source-provider HMAC are byte-identical to R16. This
+diagnostic probes and source-provider HMAC are byte-identical to. This
 does not disable typed allocation or integrity selftests. The isolated payload
 configuration carries the argument; the guarded ordinary board pipeline is not
 retuned globally before device verification.
@@ -51,14 +51,14 @@ FAT SHA256: `c7220da6a987c3c309aa2efc99222a96d098e2f57498ddf524c01488e951afc9`.
 Command: `python3 scripts/build_ktm_xnu_entry_probe.py --kalloc-budget-test`.
 The builder refuses a mismatched policy/kernel input and requires the selected
 bound checks. Probe/seal tools run on a copy; the resulting kernel hash must
-equal R16. Independent HMAC, change-boundary, FAT extraction/hash and v3 boot
-unpack checks pass. The menu adds KTM R17 CPU0 XNU entry; default is exit and
+equal. Independent HMAC, change-boundary, FAT extraction/hash and v3 boot
+unpack checks pass. The menu adds KTM CPU0 XNU entry; default is exit and
 there is no working-input countdown.
 
 ## Device checkpoint
 
 After fresh Android preflight and recording readiness, temporarily boot once.
-Export the UEFI snapshot through Tools, then manually select KTM R17 CPU0 XNU
+Export the UEFI snapshot through Tools, then manually select KTM CPU0 XNU
 entry while recording. Check the loader's displayed command line includes
 kt_fixed_zones=248, then preserve the next panic/checkpoint or reset. Passing
 the host replay is not proof that this startup argument fixes the runtime
@@ -66,7 +66,7 @@ failure. Root, storage, userland and peripheral qualification remain pending.
 
 ## First kernel entry result
 
-User supplied IMG_1997.jpeg from the first R17 kernel attempt, before the
+User supplied IMG_1997.jpeg from the first kernel attempt, before the
 subsequent UEFI-only repeat. Photo SHA256:
 `ce140a89ef9829bacfebf6023e5f08fdc1977b65f671b698b51bb88d2948c042`.
 PC `fffffff0078df35c` resolves to sha1_init; LR `fffffff00794981c` resolves to
@@ -101,7 +101,7 @@ The repeat completed in 2.007 seconds with all preflight checks. Snapshot
 20673 bytes, CRC32 705c0aba, SHA256
 `c03f753f8f5684aaf4e52c8b17c81c1a38895a1a8d74848bd42505712cba3788`.
 Saved-file checks and receiver acknowledgement passed. Its live FAT CRC
-A7F66875 matches the R17 host FAT; external config loading succeeded. No second
+A7F66875 matches the host FAT; external config loading succeeded. No second
 kernel entry is claimed. The user subsequently selected the old interface probe
 and reported being unable to return.
 
@@ -109,6 +109,6 @@ The normal menu accepts SCAN_RIGHT/SCAN_SUSPEND for phone Power, while both USB
 tools originally accepted only Enter/Escape for leaving their modal pages.
 Board source now accepts any nonzero key (including Volume/Power) and labels
 those controls. This source-only UI correction has not been built or tested;
-the running R17 FD is unchanged. Probe also has an intended 30-second timeout,
+the running FD is unchanged. Probe also has an intended 30-second timeout,
 but the reported stuck session's timer behavior was not observed. Current data
 is saved and the phone may be restored using the known manual restart method.

@@ -1,6 +1,6 @@
-# iPadOS lock screen milestone (R84)
+# IPadOS lock screen milestone
 
-R84 boots the original iPadOS 17.7.11 (21H461) userland on ktm and reaches the
+Boots the original iPadOS 17.7.11 (21H461) userland on ktm and reaches the
 lock screen without a passcode prompt. This note records the measured values and
 the scope of that result. No photographs, screen recordings, device identifiers or
 other personal files are part of this repository; the numbers below are copied
@@ -9,11 +9,11 @@ from the checkpoint export described in `usb-log-capture.md`.
 ## Configuration
 
 - Kernel: prelinked XNU built from the shared SM8750 source plus the device
-  patch series, launched from a temporary `boot` image through fastboot.
+ patch series, launched from a temporary `boot` image through fastboot.
 - Storage: signed read-only OS and SystemOS APFS windows from the original
-  installation, plus a volatile 512 MiB APFS Data volume.
+ installation, plus a volatile 512 MiB APFS Data volume.
 - Display: framebuffer inherited from the firmware loader; no native panel
-  initialization is involved.
+ initialization is involved.
 - Checkpoint: continue-mode USB snapshot taken 120 seconds after userland start.
 
 ## Observed
@@ -40,14 +40,14 @@ setup state does not depend on the setup assistant.
 ## Scope
 
 - The result covers kernel entry, platform services, storage, framebuffer
-  presentation and the OS services listed above.
+ presentation and the OS services listed above.
 - The lock screen is a userland frame rendered by SpringBoard, but it is not proof
-  of GPU acceleration. The selected component set contains no Adreno
-  implementation.
+ of GPU acceleration. The selected component set contains no Adreno
+ implementation.
 - Backlight control, native panel initialization and a clean-checkout packaging
-  run remain unverified.
-- Input is not delivered; see `touch-r86.md` for the controller result and the
-  decision to pause that work.
+ run remain unverified.
+- Input is not delivered; see `touch.md` for the controller result and the
+ decision to pause that work.
 
 ## Reproduction outline
 
